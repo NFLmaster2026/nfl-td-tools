@@ -163,7 +163,7 @@
         const eo = po != null && b.over ? po * b.over - 1 : null, eu = po != null && b.under ? (1 - po) * b.under - 1 : null;
         const side = eo == null ? null : (eu == null || eo >= eu) ? 'over' : 'under';
         const op = p.op && p.op[mk];
-        PP[key + '|' + mk] = {p, g, mk, key: key + '|' + mk, line: b.line, over: b.over, under: b.under, mean, po, eo, eu, side, best: side === 'over' ? eo : side === 'under' ? eu : null, step, fresh, op, vals: (p.log || []).map(l => propVal(mk, l))};
+        PP[key + '|' + mk] = {p, g, mk, key: key + '|' + mk, line: b.line, over: b.over, under: b.under, mean, po, eo, eu, side, best: side === 'over' ? eo : side === 'under' ? eu : null, step, fresh, op, mv: op ? b.line - op[0] : 0, vals: (p.log || []).map(l => propVal(mk, l))};
       }
     }
   }
@@ -268,36 +268,35 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   function propRow(x) {
     const p = x.p, ko_ = x.key + '|over', ku = x.key + '|under', done = !!ST.done[x.key];
     const sbtn = (k, side, price) => price ? `<button class="pstar ${ST.stars[k] ? 'on' : ''}" data-pstar="${esc(x.key)}" data-side=${side}>&#9733; ${side === 'over' ? 'Over' : 'Under'}</button>` : '';
-    const best = x.best != null ? `<span class=side>${x.side}</span>${badge(x.best)}` : '<span class=nd>no fair price</span>';
+
     if (MOBILE) return `<div class="card ${done ? 'done' : ''}"><div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div>
 <div class=pn>${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}</div>
-<div class=pbx><div><span>Line</span><b>${x.line}</b><i>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</i></div><div><span>Over</span>${pr(x.over)}<div class=sub>fair ${x.po ? dec(1 / x.po) : '-'}</div></div><div><span>Under</span>${pr(x.under)}<div class=sub>fair ${x.po ? dec(1 / (1 - x.po)) : '-'}</div></div></div>
-<div class=crow><div>${best}</div><div>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</div></div>
+<div class=pbx><div><span>Line</span><b>${x.line}</b><i>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</i></div><div><span>Over</span>${pr(x.over)}</div><div><span>Under</span>${pr(x.under)}</div></div>
+<div class=crow><div></div><div>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</div></div>
 <div style=margin-top:6px>${hits(x)}</div><div class=sub style=margin-top:4px>Opened: ${pmove(x)}</div></div>`;
     return `<tr class="${done ? 'done' : ''}"><td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
 <td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}${p.inj ? '<span class="tag ij">' + esc(p.inj) + '</span>' : ''}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
 <td><b>${x.line}</b><div class=sub>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</div></td>
-<td>${pr(x.over)}<div class=sub>fair ${x.po ? dec(1 / x.po) : '-'}</div></td><td>${pr(x.under)}<div class=sub>fair ${x.po ? dec(1 / (1 - x.po)) : '-'}</div></td>
-<td>${best}</td><td>${pmove(x)}</td><td>${hits(x)}</td><td style=white-space:nowrap>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</td></tr>`;
+<td>${pr(x.over)}</td><td>${pr(x.under)}</td><td>${pmove(x)}</td><td>${hits(x)}</td><td style=white-space:nowrap>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</td></tr>`;
   }
   function viewProps() {
     const all = Object.values(PP);
     const counts = {}; for (const x of all) counts[x.mk] = (counts[x.mk] || 0) + 1;
     const mks = Object.keys(D.markets).filter(m => counts[m]);
     if (!counts[ST.mk] && mks.length) ST.mk = mks.includes('Receiving Yards') ? 'Receiving Yards' : mks[0];
-    let h = `<div class=chips>${Object.keys(D.markets).map(m => `<div class="chip ${ST.mk === m ? 'on' : ''}" data-mk="${esc(m)}">${esc(m)}<span>${counts[m] || 0}</span></div>`).join('')}</div>` + filters(true, true);
+    let h = `<div class=chips>${Object.keys(D.markets).map(m => `<div class="chip ${ST.mk === m ? 'on' : ''}" data-mk="${esc(m)}">${esc(m)}<span>${counts[m] || 0}</span></div>`).join('')}</div>` + filters(false, true) + `<div class=flt><label><input type=checkbox data-f=stepOnly ${ST.stepOnly ? 'checked' : ''}> Step-ups only</label></div>`;
     let arr = all.filter(x => x.mk === ST.mk).filter(x => {
       if (ST.game !== 'ALL' && x.p.g !== ST.game) return false;
       if (ST.pos !== 'ALL' && x.p.pos !== ST.pos) return false;
       if (ST.hideDone && ST.done[x.key]) return false;
       if (ST.q && !nn(x.p.n).includes(nn(ST.q))) return false;
-      if (+ST.minEdge > -9 && (x.best == null || x.best < +ST.minEdge)) return false;
+      if (ST.stepOnly && x.step !== 'injury') return false;
       return true;
-    }).sort((a, b) => (b.best ?? -9) - (a.best ?? -9));
-    h += `<div class=note>bet365's ${esc(ST.mk)} lines, best value first. Fair prices come from the player's average over his recent full games (shown under the line) and how spread out results are for players like him. The coloured numbers are his last games: green beat the line, red didn't. bet365 adds most of these markets a day or two before each game. These fair prices haven't been tested against past bet365 prices yet, so treat them as a guide.</div>`;
+    }).sort((a, b) => Math.abs(b.mv) - Math.abs(a.mv) || new Date(a.g.ko) - new Date(b.g.ko) || (b.mean ?? 0) - (a.mean ?? 0));
+    h += `<div class=note>bet365's ${esc(ST.mk)} lines, biggest line moves first. Under each line is the player's average over his recent full games, and the coloured numbers are his last games: green beat the line, red didn't. There are no fair prices here on purpose: tested against 12,630 of this season's bet365 prop lines, a stats model was clearly less accurate than bet365 and its "value" picks lost money. Use this tab for line moves, form and step-ups, and your own judgement. bet365 adds most of these markets a day or two before each game.</div>`;
     if (!mks.length) return h + '<div class=note>bet365 hasn\'t priced any player markets apart from touchdowns for these games yet. Check back nearer the games.</div>';
     if (!arr.length) return h + '<div class=note>Nothing matches these filters.</div>';
-    return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Best value</th><th>Opened &rarr; now</th><th>Last 6 games</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
+    return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
   }
   function viewSteps() {
     let arr = filt(Object.values(P)).filter(x => x.step);
@@ -350,7 +349,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Fair</b> is the price the model thinks is right for him to score a touchdown at any time. It comes from his share of his team's carries, targets, red zone and goal line chances, his snaps and recent touchdowns, scaled by how many points bet365's game lines expect his team to score.</li>
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
-<li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, the fair prices, the player's recent average, and his last games against the line. Save a bet with the Over or Under star button.</li>
+<li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, how the line has moved since it opened, the player's recent average and his last games against the line. Save a bet with the Over or Under star button. There are no fair prices on props, because a stats model tested on this season's bet365 prop lines was clearly worse than bet365.</li>
 <li><b>STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
 <li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
 <li><b>Honest note:</b> tested on this season's games against bet365's kick-off prices, bet365 was slightly sharper than the model. Players at +30% value or more made +7% over 284 bets, but all of that came from weeks 3 to 7, and weeks 8 to 12 broke even. Injury step-ups lost money at kick-off prices. So there's no proven edge yet. The open question is whether bet365's <b>early</b> prices are slower, which the Opened &rarr; now column and your Results will show over the next few weeks.</li>
