@@ -298,6 +298,7 @@ def main():
     for g in week_games.itertuples():
         for side, team, opp in (('home', g.home_team, g.away_team), ('away', g.away_team, g.home_team)):
             ip = g.total_line / 2 + (g.spread_line / 2 if side == 'home' else -g.spread_line / 2)
+            if ip != ip: ip = 22.0
             for p in gp[gp.team == team].itertuples():
                 if status.get(p.pid, 'ACT') not in ('ACT', 'INA'):
                     continue
@@ -312,6 +313,7 @@ def main():
     th = fit(hist)
     up = t[(t.syn == 1) & (t.n_prev >= 1)].copy()
     X, P = design(up)
+    up['ipts'] = up.ipts.fillna(22.0)  # game lines not out yet: use an average game
     up['lam'] = lam(th, X, P, up.ipts.values)
     up['p'] = 1 - np.exp(-up.lam)
     nf = len(FEAT)
@@ -473,6 +475,7 @@ def main():
     for (gid, team, pos), grp in up.groupby(['game_id', 'team', 'pos']):
         wk_ = game_week[gid]
         outs = []
+        if not grp.lin.notna().any(): continue
         top = grp.lin.idxmax()
         for r in grp.itertuples():
             st_ = INJ.get((r.pid, wk_), (None, None))[0]
@@ -535,7 +538,7 @@ def main():
     out = {'built_utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'season': S, 'week': wk, 'weeks': weeks,
            'data_to_week': int(cs.week.max()) if len(cs) else None, 'done_weeks': done_weeks,
            'games': [{'id': g.game_id, 'home': g.home_team, 'away': g.away_team, 'homeName': TEAMS.get(g.home_team), 'awayName': TEAMS.get(g.away_team),
-                      'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1), 'ev': ev_by_game.get(g.game_id)}
+                      'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1) if g.total_line == g.total_line else None, 'ev': ev_by_game.get(g.game_id)}
                      for g in week_games.sort_values('ko_utc').itertuples()],
            'players': players, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
            'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
