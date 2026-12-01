@@ -57,6 +57,11 @@
 #nfltd-root .ru{background:#1d2a3a;color:#9cc3ff;border:1px solid #2d4b70}
 #nfltd-root .ij{background:#3a1f22;color:#ff9aa2;border:1px solid #5b2c31}
 #nfltd-root .lg{background:#3d2e00;color:#ffd27a;border:1px solid #806000}
+#nfltd-root .so{background:#ffcc33;color:#1a1300;border:1px solid #ffcc33;font-size:11.5px}
+#nfltd-root .wt{background:#10304a;color:#8fd0ff;border:1px solid #2b6da0}
+#nfltd-root .ok{background:#0f3a22;color:#7ee2a8;border:1px solid #198754}
+#nfltd-root tr.so td{background:#2e2608}
+#nfltd-root .card.so{border-color:#ffcc33;background:#221c06}
 #nfltd-root .star,#nfltd-root .tick{font-size:18px;cursor:pointer;user-select:none;color:#55606b;background:none;border:0;padding:0 2px}
 #nfltd-root .star.on{color:#ffcc33}
 #nfltd-root .tick.on{color:#3fb950}
@@ -156,8 +161,12 @@
       const step = p.step && p.step.kind === 'injury' ? 'injury' : p.step ? 'role' : null;
       const fresh = step === 'injury' && p.step.games_after <= 1;
       const proj = !!p.pb;
+      const wedge = a && p.pw ? p.pw.p * a - 1 : null;
+      const mates = (p.step && p.step.mates) || [];
+      const stillOut = step === 'injury' && mates.length && mates.every(m => /Out|Injured reserve|Doubtful/.test(m.this_week));
+      const mayReturn = step === 'injury' && mates.some(m => /Questionable|Playing|practice/i.test(m.this_week));
       const hot = (proj && edge != null && edge > 0) || step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
-      P[key] = {p, pp, proj, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      P[key] = {p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
       for (const mk of Object.keys(D.markets)) {
         const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
         const mean = p.m ? p.m[mk] : null;
@@ -185,7 +194,11 @@
   const badge = e => e == null ? '<span class=nd>no price</span>' : `<span class="vb ${e >= .3 ? 'v3' : e >= .1 ? 'v2' : e >= 0 ? 'v1' : 'v0'}">${e >= 0 ? '+' : ''}${Math.round(e * 100)}%</span>`;
   const tags = x => {
     const p = x.p; let s = '';
+    if (x.standout) s += `<span class="tag so">&#9733; STAND-OUT</span>`;
     if (x.proj) s += `<span class="tag lg">PROJECTED STEP-UP</span>`;
+    if (p.pw) s += `<span class="tag wt">WATCH: if ${esc(p.pw.out.join(' & '))} ${p.pw.out.length > 1 ? 'sit' : 'sits'}, fair ${dec(1 / p.pw.p)}${x.wedge != null ? ' (' + (x.wedge >= 0 ? '+' : '') + Math.round(x.wedge * 100) + '%)' : ''}</span>`;
+    if (x.stillOut) s += '<span class="tag ok">STARTER STILL OUT</span>';
+    if (x.mayReturn) s += '<span class="tag ij">STARTER MAY RETURN</span>';
     if (x.step === 'injury') s += x.fresh ? '<span class="tag su">NEW STEP-UP</span>' : '<span class="tag su">STEP-UP</span>';
     else if (x.step === 'role') s += '<span class="tag ru">ROLE UP</span>';
     if (x.hot) s += '<span class="tag lg">LONG PRICE</span>';
@@ -232,7 +245,7 @@
   function rowHTML(x, open) {
     const p = x.p, star = !!ST.stars[x.key], done = !!ST.done[x.key];
     if (MOBILE) {
-      return `<div class="card ${x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-k="${esc(x.key)}">
+      return `<div class="card ${x.standout ? 'so' : x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-k="${esc(x.key)}">
 <div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><div><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div></div>
 <div class=pn data-open="${esc(x.key)}">${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${tags(x)}</div>
 <div class=pbx><div><span>Fair</span>${pr(1 / x.pp)}</div><div><span>bet365</span>${pr(x.a)}</div><div><span>Value</span>${badge(x.edge)}</div></div>
@@ -240,7 +253,7 @@
 ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margin-top:6px data-open="${esc(x.key)}">${glast(p)}</div>`}
 </div>`;
     }
-    return `<tr class="row ${x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-open="${esc(x.key)}">
+    return `<tr class="row ${x.standout ? 'so' : x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-open="${esc(x.key)}">
 <td><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button></td>
 <td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
 <td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${tags(x)}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
@@ -267,7 +280,11 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     let arr = filt(Object.values(P)).filter(x => x.edge != null && x.edge >= +ST.minEdge && (ST.incMissed || !x.p.ml));
     arr.sort((a, b) => b.edge - a.edge);
     const priced = Object.values(P).filter(x => x.a).length;
-    return filters(true) + `<div class=note>Every player bet365 prices, best value first. Value = how much bigger bet365's price is than the fair price. ${priced} players priced. Click a player for his numbers.</div>` + listHTML(arr) +
+    const so = Object.values(P).filter(x => x.standout).sort((a, b) => b.edge - a.edge);
+    const ready = Object.values(P).filter(x => !x.proj && x.wedge != null && x.wedge >= .1).sort((a, b) => b.wedge - a.wedge);
+    const top = `<div class=gh>&#9733; Stand-out bets (${so.length})</div>` + (so.length ? listHTML(so) : '<div class=note>None right now. A stand-out appears when a starter who played last week is ruled out or doubtful, and his backup\'s adjusted fair price beats bet365 by 10% or more. Injury reports come out Wednesday to Friday.</div>') +
+      (ready.length ? `<div class=gh>Ready if the starter is ruled out (${ready.length})</div><div class=note>The starter is questionable or missing practice. If he's ruled out, these become stand-outs at today's bet365 price.</div>` + listHTML(ready) : '') + '<div class=gh>All players</div>';
+    return top + filters(true) + `<div class=note>Every player bet365 prices, best value first. Value = how much bigger bet365's price is than the fair price. ${priced} players priced. Click a player for his numbers.</div>` + listHTML(arr) +
       (arr.length ? '' : '<div class=note>Nothing matches these filters.</div>');
   }
   const hits = x => { const v = x.vals.filter(Boolean).slice(-6).reverse(); if (!v.length) return '<span class=nd>no games</span>'; const n = v.filter(a => a[1] > x.line).length, n2 = v.slice(0, 2).filter(a => a[1] > x.line).length; return v.map(a => `<span class="hit ${a[1] > x.line ? 'y' : 'n'}"><span class=sub>wk${a[0]}</span> ${a[1]}</span>`).join('') + `<div class=sub>Newest first. Last 2: ${n2} of ${Math.min(2, v.length)} over. Last ${v.length}: ${n} over ${x.line}</div>`; };
@@ -305,6 +322,25 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     if (!mks.length) return h + '<div class=note>bet365 hasn\'t priced any player markets apart from touchdowns for these games yet. Check back nearer the games.</div>';
     if (!arr.length) return h + '<div class=note>Nothing matches these filters.</div>';
     return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games, newest first</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
+  }
+  function viewNews() {
+    const N = D.news || [];
+    let h = `<div class=note>Every starter on this week's injury report who played last week, with the players at his position who'd benefit. <b>Ruled out</b>: the backups' fair prices already include his share. <b>Questionable or not practising</b>: the WATCH price shows what they'd be worth if he sits. Below that are starters who were already out last week, and the backups who stepped in.</div>`;
+    let any = false;
+    for (const g of D.games) {
+      const items = N.filter(n => n.g === g.id);
+      const still = Object.values(P).filter(x => x.p.g === g.id && x.step === 'injury');
+      if (!items.length && !still.length) continue;
+      any = true;
+      h += `<div class=gh>${esc(gameName(g))} &middot; ${ko(g.ko)}</div>`;
+      for (const n of items) {
+        const ben = Object.values(P).filter(x => x.p.g === g.id && x.p.t === n.t && x.p.pos === n.pos && x.p.id !== n.id && (n.kind === 'firm' ? x.proj : x.p.pw)).sort((a, b) => ((n.kind === 'firm' ? b.edge : b.wedge) ?? -9) - ((n.kind === 'firm' ? a.edge : a.wedge) ?? -9));
+        h += `<div class=box><h3 style="color:${n.kind === 'firm' ? '#ff9aa2' : '#8fd0ff'}">${esc(n.n)} (${esc(n.t)} ${esc(n.pos)}): ${esc(n.st || 'no status yet')}${n.prac ? ', ' + esc(n.prac) : ''}${n.injw ? ', ' + esc(n.injw) : ''}</h3><div class=note>${n.kind === 'firm' ? 'Ruled out or doubtful. His chances are shared below.' : 'Might sit. Prices below are what they\'d be worth if he does.'}</div>${ben.length ? listHTML(ben) : '<div class=note>No teammates priced at his position yet.</div>'}</div>`;
+      }
+      if (still.length) h += `<div class=box><h3 style=color:#ffd27a>Already stepped in for an injured starter</h3>${listHTML(still)}</div>`;
+    }
+    if (!any) h += '<div class=note>No injury news yet for these games. Reports come out Wednesday to Friday, and the tool picks them up within 4 hours.</div>';
+    return h;
   }
   function viewSteps() {
     let arr = filt(Object.values(P)).filter(x => x.step);
@@ -360,6 +396,8 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
 <li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, how the line has moved since it opened, the player's recent average and his last games against the line. Save a bet with the Over or Under star button. There are no fair prices on props, because a stats model tested on this season's bet365 prop lines was clearly worse than bet365.</li>
+<li><b>&#9733; STAND-OUT</b>: a starter who played last week is ruled out or doubtful, and his backup's adjusted fair price beats bet365 by 10% or more (and his role isn't shrinking). Tested on this season's games at bet365's kick-off prices, bets like this made <b>+14% over 155 bets</b>, with 23 winners. That's promising rather than proven, and nearly all the profit came from prices of 7/1 or bigger. Early prices, before bet365 reacts to the injury report, should be at least as good.</li>
+<li><b>WATCH</b>: the starter is questionable or missing practice. The tag shows the backup's fair price if he sits, so you can move as soon as he's ruled out. <b>STARTER STILL OUT</b> and <b>STARTER MAY RETURN</b> show this week's status of the starter a step-up player replaced.</li>
 <li><b>STEP-UP</b>, <b>PROJECTED STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
 <li><b>ROLE DOWN</b>: his snaps or touches have dropped over the last two games, so past touchdowns may flatter him. <b>NEW TEAM</b>: he's changed team this season, so his early numbers were for another side. <b>SMALL SAMPLE</b>: fewer than 6 games this season.</li>
 <li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
@@ -371,8 +409,8 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   function render() {
     if (!D) return;
     const y = root.scrollTop;
-    const tabs = [['value', 'Touchdowns'], ['props', 'Player props'], ['steps', 'Step-ups'], ['games', 'Games'], ['bets', 'My bets'], ['results', 'Results'], ['help', 'Help']];
-    let body = ST.tab === 'value' ? viewValue() : ST.tab === 'props' ? viewProps() : ST.tab === 'steps' ? viewSteps() : ST.tab === 'games' ? viewGames() : ST.tab === 'bets' ? viewBets(false) : ST.tab === 'results' ? viewBets(true) : viewHelp();
+    const tabs = [['value', 'Touchdowns'], ['news', 'Team news'], ['props', 'Player props'], ['steps', 'Step-ups'], ['games', 'Games'], ['bets', 'My bets'], ['results', 'Results'], ['help', 'Help']];
+    let body = ST.tab === 'value' ? viewValue() : ST.tab === 'news' ? viewNews() : ST.tab === 'props' ? viewProps() : ST.tab === 'steps' ? viewSteps() : ST.tab === 'games' ? viewGames() : ST.tab === 'bets' ? viewBets(false) : ST.tab === 'results' ? viewBets(true) : viewHelp();
     root.innerHTML = `<div class=top><button class="btn x" data-act=close>Close</button><h1>NFL TD</h1><div class=meta>Week ${D.weeks.join('-')} &middot; stats to wk ${D.data_to_week} &middot; data ${ago(D.built_utc)} &middot; ${OERR ? '<span class=dn>odds error: ' + esc(OERR) + '</span>' : OAT ? 'bet365 ' + ago(OAT) : 'loading bet365...'}</div>
 <div class=tabs>${tabs.map(([k, l]) => `<div class="tab ${ST.tab === k ? 'on' : ''}" data-tab=${k}>${l}</div>`).join('')}</div>
 <div style=margin-top:8px><button class=btn data-act=odds>Refresh prices</button>${MOBILE && ['value', 'props', 'steps', 'games'].includes(ST.tab) ? ` <button class=btn data-act=fopen>${ST.fopen ? 'Filters &#9652;' : 'Filters &#9662;'}</button>` : ''}</div></div><div class=wrap>${body}</div>`;

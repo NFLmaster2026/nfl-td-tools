@@ -296,12 +296,18 @@ def main():
     inj = pd.read_csv(F['injuries'])
     inj = inj[inj.season_type.isin(['REG', 'POST'])] if 'season_type' in inj else inj
     INJ = {(r.gsis_id, int(r.week)): (r.report_status if isinstance(r.report_status, str) else None,
-                                      r.report_primary_injury if isinstance(r.report_primary_injury, str) else None)
+                                      r.report_primary_injury if isinstance(r.report_primary_injury, str) else
+                                      (r.practice_primary_injury if isinstance(getattr(r, 'practice_primary_injury', None), str) else None),
+                                      {'Did Not Participate In Practice': 'Not practising', 'Limited Participation in Practice': 'Limited practice',
+                                       'Full Participation in Practice': 'Full practice'}.get(getattr(r, 'practice_status', None)))
            for r in inj.itertuples()}
     game_week = dict(zip(week_games.game_id, week_games.week.astype(int)))
+    for nm in filter(None, os.environ.get('NFL_FAKE_Q', '').split(',')):  # testing only
+        for r in rnow[rnow.full_name == nm].itertuples():
+            for w_ in weeks: INJ[(r.gsis_id, w_)] = ('Questionable', 'Test', 'Limited practice')
     for nm in filter(None, os.environ.get('NFL_FAKE_OUT', '').split(',')):  # testing only
         for r in rnow[rnow.full_name == nm].itertuples():
-            for w_ in weeks: INJ[(r.gsis_id, w_)] = ('Out', 'Test')
+            for w_ in weeks: INJ[(r.gsis_id, w_)] = ('Out', 'Test', 'Not practising')
 
     # synthetic rows for this week's games
     cur = t[(t.season == S) & (t.played == 1)]
@@ -379,7 +385,7 @@ def main():
             if len(prior) < 2 or np.mean([x[2] for x in prior]) < 50:
                 continue
             missed = not any(x[0] == last[0] for x in QL)
-            st = INJ.get((q, game_week[p.game_id]), (None, None))[0]
+            st = INJ.get((q, game_week[p.game_id]), (None, None, None))[0]
             rst = status.get(q)
             if (missed or st in ('Out', 'Doubtful') or rst in ('RES', 'INA')) and q not in seen_mates:
                 seen_mates.add(q); mate_ids.append(q)
@@ -484,28 +490,37 @@ def main():
     # ---------------- projected step-ups: a starter who played last week is ruled out this week.
     # Half his chances go to teammates at his position, shared by their snaps (tested on this
     # season's absences: clearly better than ignoring the absence, and well calibrated).
-    boost = {}
+    boost, watch, news = {}, {}, []
     for (gid, team, pos), grp in up.groupby(['game_id', 'team', 'pos']):
         wk_ = game_week[gid]
-        outs = []
         if not grp.lin.notna().any(): continue
         top = grp.lin.idxmax()
+        firm, maybe = [], []
         for r in grp.itertuples():
-            st_ = INJ.get((r.pid, wk_), (None, None))[0]
+            st_, injw_, prac_ = INJ.get((r.pid, wk_), (None, None, None))
             L = logs.get(r.pid, [])
             tw = team_games.get(team, [])
             played_last = bool(L) and bool(tw) and L[-1][0] == max(tw)
-            if st_ in ('Out', 'Doubtful') and played_last and (np.mean([x[2] for x in L[-4:]]) >= 40 or r.Index == top):
-                outs.append(r)
-        if not outs: continue
-        mates = grp[~grp.pid.isin([o.pid for o in outs])]
-        mates = mates[[INJ.get((q, wk_), (None, None))[0] not in ('Out', 'Doubtful') for q in mates.pid]]
-        if mates.empty: continue
-        wts = mates.p_snp.fillna(0).clip(lower=0.05); wts = wts / wts.sum()
-        extra = 0.5 * sum(o.lin for o in outs)
-        for (i, r), wt in zip(mates.iterrows(), wts):
-            boost[i] = {'p': r1(1 - np.exp(-(r.lam + wt * extra)), 4), 'out': [o.name for o in outs]}
-
+            starter = bool(L) and (np.mean([x[2] for x in L[-4:]]) >= 40 or r.Index == top)
+            if not (starter and played_last): continue
+            if st_ in ('Out', 'Doubtful'):
+                firm.append(r)
+            elif st_ == 'Questionable' or (st_ is None and prac_ == 'Not practising'):
+                maybe.append(r)
+            if st_ or prac_ == 'Not practising':
+                news.append({'g': gid, 't': team, 'pos': pos, 'id': r.pid, 'n': r.name, 'st': st_, 'prac': prac_, 'injw': injw_,
+                             'kind': 'firm' if st_ in ('Out', 'Doubtful') else 'maybe'})
+        def share(outs, store, tag):
+            mates = grp[~grp.pid.isin([o.pid for o in outs])]
+            mates = mates[[INJ.get((q, wk_), (None, None, None))[0] not in ('Out', 'Doubtful') for q in mates.pid]]
+            if mates.empty: return
+            wts = mates.p_snp.fillna(0).clip(lower=0.05); wts = wts / wts.sum()
+            extra = 0.5 * sum(o.lin for o in outs)
+            for (i, r), wt in zip(mates.iterrows(), wts):
+                base_l = r.lam + (wt * 0.5 * sum(o.lin for o in firm) if tag == 'watch' and firm else 0)
+                store[i] = {'p': r1(1 - np.exp(-(base_l + wt * extra)), 4), 'out': [o.name for o in outs]}
+        if firm: share(firm, boost, 'firm')
+        if maybe: share(firm + maybe if firm else maybe, watch, 'watch')
     # ---------------- role going down, and players who changed team this season
     team_hist = cs[cs.played == 1].sort_values('week').groupby('pid').team.apply(list).to_dict()
     def role_down(L):
@@ -528,13 +543,13 @@ def main():
             lo = [c for c in names if loose(c) == loose(p.name)]
             if len(lo) == 1: bk = lo[0]
         o = opening.get((p.game_id, bk), {}) if bk else {}
-        st, injury = INJ.get((p.pid, game_week[p.game_id]), (None, None))
+        st, injury, prac = INJ.get((p.pid, game_week[p.game_id]), (None, None, None))
         L = logs.get(p.pid, [])
         tw = team_games.get(p.team, [])
         missed_last = bool(tw) and (not L or L[-1][0] != max(tw))
         th_ = team_hist.get(p.pid, [])
         prev_team = next((x for x in reversed(th_) if x != p.team), None) if th_ and th_[-1] != p.team or len(set(th_)) > 1 else None
-        players.append({'id': p.pid, 'ml': missed_last, 'pb': boost.get(p.Index), 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
+        players.append({'id': p.pid, 'ml': missed_last, 'pb': boost.get(p.Index), 'pw': watch.get(p.Index), 'prac': prac, 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
                         'p': r1(p.p, 4), 'inj': st, 'injw': injury,
                         'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'), 'm': prop_out(p.Index),
                         'op': opening_props.get((p.game_id, bk)) if bk else None,
@@ -553,7 +568,7 @@ def main():
            'games': [{'id': g.game_id, 'home': g.home_team, 'away': g.away_team, 'homeName': TEAMS.get(g.home_team), 'awayName': TEAMS.get(g.away_team),
                       'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1) if g.total_line == g.total_line else None, 'ev': ev_by_game.get(g.game_id)}
                      for g in week_games.sort_values('ko_utc').itertuples()],
-           'players': players, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
+           'players': players, 'news': news, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
            'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
            'model': {'fit_rows': int(len(hist)), 'note': 'Anytime TD chance from share of team carries, targets, red zone and goal line chances, snaps and recent TDs, scaled by the game total and spread.'}}
     os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)
