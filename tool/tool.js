@@ -6,7 +6,7 @@
   const ODDS_KEY = '__ODDS_KEY__', OBASE = 'https://api.odds-api.io/v3/';
   const LS = 'nfltd_v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } };
-  const ST = Object.assign({stars: {}, done: {}, minEdge: 0, pos: 'ALL', game: 'ALL', minOdds: 1, hideDone: false, tab: 'value', q: ''}, load());
+  const ST = Object.assign({stars: {}, done: {}, minEdge: 0, pos: 'ALL', game: 'ALL', minOdds: 1, hideDone: false, tab: 'value', q: '', incMissed: false}, load());
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(ST)); } catch (e) {} };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const nn = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.'\-]/g, ' ').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/\s+/g, '');
@@ -213,11 +213,12 @@ ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margi
 ${extra ? `<label>Min value</label><select data-f=minEdge>${[[-9, 'Any'], [0, '0%'], [.1, '10%'], [.2, '20%'], [.3, '30%'], [.5, '50%']].map(([v, l]) => `<option value=${v} ${+ST.minEdge === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
 <label>Min odds</label><select data-f=minOdds>${[[1, 'Any'], [3, '2/1+'], [5, '4/1+'], [8, '7/1+'], [11, '10/1+']].map(([v, l]) => `<option value=${v} ${+ST.minOdds === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
 <input data-f=q placeholder="Search player" value="${esc(ST.q)}" size=14>
-<label><input type=checkbox data-f=hideDone ${ST.hideDone ? 'checked' : ''}> Hide done</label></div>`;
+<label><input type=checkbox data-f=hideDone ${ST.hideDone ? 'checked' : ''}> Hide done</label>
+${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checked' : ''}> Include players who missed last game</label>` : ''}</div>`;
   }
 
   function viewValue() {
-    let arr = filt(Object.values(P)).filter(x => x.edge != null && x.edge >= +ST.minEdge);
+    let arr = filt(Object.values(P)).filter(x => x.edge != null && x.edge >= +ST.minEdge && (ST.incMissed || !x.p.ml));
     arr.sort((a, b) => b.edge - a.edge);
     const priced = Object.values(P).filter(x => x.a).length;
     return filters(true) + `<div class=note>Every player bet365 prices, best value first. Value = how much bigger bet365's price is than the fair price. ${priced} players priced. Click a player for his numbers.</div>` + listHTML(arr) +
@@ -266,7 +267,8 @@ ${extra ? `<label>Min value</label><select data-f=minEdge>${[[-9, 'Any'], [0, '0
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
 <li><b>STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
 <li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
-<li><b>Honest note:</b> in this season's test at kick-off prices, bet365 was slightly sharper than the model, and step-ups lost money. Big disagreements (+30% and up) made a profit on a small sample. Treat this as a checking tool until a few weeks of early prices are in.</li>
+<li><b>Honest note:</b> tested on this season's games against bet365's kick-off prices, bet365 was slightly sharper than the model. Players at +30% value or more made +7% over 284 bets, but all of that came from weeks 3 to 7, and weeks 8 to 12 broke even. Injury step-ups lost money at kick-off prices. So there's no proven edge yet. The open question is whether bet365's <b>early</b> prices are slower, which the Opened &rarr; now column and your Results will show over the next few weeks.</li>
+<li>Players who missed their team's last game are hidden from the Value list by default, because their role is unknown. Tick <b>Include players who missed last game</b> to see them.</li>
 <li>Stats run to week ${D.data_to_week} and update every 4 hours. Prices refresh every 15 minutes while the tool is open. Players void if they don't play.</li></ul>`;
   }
 

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NFL TD bookmark (__VERSION__)</title>
+<style>
+  body{margin:0;background:#0b0d10;color:#e8eaed;font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
+  main{max-width:760px;margin:0 auto;padding:32px 20px 60px}
+  h1{font-size:26px;margin:0 0 4px}
+  .lead{color:#9aa6b2;margin:0 0 24px}
+  .card{background:#12161b;border:1px solid #263039;border-radius:12px;padding:18px 20px;margin:0 0 16px}
+  h2{font-size:17px;margin:0 0 10px}
+  ol,ul{margin:0;padding-left:22px}
+  li{margin:7px 0}
+  .bm{display:inline-block;background:#1f6feb;color:#fff;font-weight:700;text-decoration:none;border-radius:9px;padding:11px 20px;font-size:16px;cursor:grab}
+  button{background:#1d252d;color:#e8eaed;border:1px solid #33404c;border-radius:9px;padding:10px 16px;font-size:15px;cursor:pointer}
+  button:hover{background:#26313b}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 4px}
+  .warn{border-color:#5b2c31;background:#1c1214}
+  .warn h2{color:#ff9aa2}
+  kbd{background:#1d252d;border:1px solid #33404c;border-radius:5px;padding:1px 6px;font-size:13px}
+  .muted{color:#9aa6b2;font-size:13px}
+  .ok{color:#3fb950;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>NFL TD: __VERSION__ version</h1>
+  <p class="lead">Fair anytime touchdown prices against bet365, injury step-ups, and your saved bets. This is separate from your football STATS bookmark, so that one is untouched.</p>
+
+  <div class="card" data-show="mac">
+    <h2>Install on your Mac</h2>
+    <ol>
+      <li>In Brave, show the bookmarks bar with <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>.</li>
+      <li>Drag this blue button up onto the bookmarks bar:
+        <div class="row"><a class="bm" id="bm" href="__BOOKMARKLET__">NFL TD</a></div>
+      </li>
+      <li>Go to <b>fotmob.com</b> and click <b>NFL TD</b> on the bookmarks bar. Click it again, or press Close, to hide it.</li>
+    </ol>
+    <p class="muted">If dragging doesn't work: press <b>Copy code</b> below, bookmark any page, then edit that bookmark, name it NFL TD and paste the code in place of the address.</p>
+  </div>
+
+  <div class="card" data-show="iphone">
+    <h2>Install on your iPhone</h2>
+    <ol>
+      <li>Open this page on your <b>Mac</b> and press <b>Copy code</b> below. Your iPhone shares the Mac's clipboard if both are signed into the same Apple ID with Bluetooth and Wi-Fi on.</li>
+      <li>On your iPhone in <b>Safari</b>, go to fotmob.com and tap the <b>Share</b> button, then <b>Add Bookmark</b>, then <b>Save</b>.</li>
+      <li>Open your bookmarks, tap <b>Edit</b>, tap the new bookmark, change the name to <b>NFL TD</b>, clear the address, paste, and tap <b>Done</b>.</li>
+      <li>On fotmob.com, open your bookmarks and tap <b>NFL TD</b>.</li>
+    </ol>
+    <p class="muted">If the clipboard doesn't come across, open the file <b>NFL-TD-iPhone-code.txt</b> on your iPhone and copy it from there.</p>
+  </div>
+
+  <div class="card">
+    <h2>Copy the code</h2>
+    <div class="row"><button id="copy">Copy code</button><span id="copied"></span></div>
+    <p class="muted">Use this when updating: paste the new code over the old bookmark's address. Your stars, ticks and results are kept.</p>
+  </div>
+
+  <div class="card">
+    <h2>What it shows</h2>
+    <ul>
+      <li><b>Value</b>: every player bet365 prices, with the model's fair price and how much bigger bet365's price is.</li>
+      <li><b>Step-ups</b>: backups whose snaps, carries or targets jumped after a starter at their position got injured, with before and after numbers.</li>
+      <li><b>Opened &rarr; now</b>: bet365's first price, from the hourly recorder, against its price now. This is how we'll find out whether early prices are value.</li>
+      <li><b>My bets</b> and <b>Results</b>: star a player to save him with bet365's price at that moment. Results settle automatically the day after the game.</li>
+    </ul>
+  </div>
+
+  <div class="card warn">
+    <h2>Keep it private</h2>
+    <p>The bookmark contains your Odds-API key. Don't share this page, the code or the files with anyone.</p>
+  </div>
+</main>
+<script>
+  var mobile = '__MOBILE__' === '1';
+  document.querySelectorAll('[data-show]').forEach(function (el) { el.style.display = (el.dataset.show === 'iphone') === mobile ? '' : 'none'; });
+  var code = document.getElementById('bm').getAttribute('href');
+  document.getElementById('bm').addEventListener('click', function (e) { e.preventDefault(); alert('Drag this button onto your bookmarks bar rather than clicking it.'); });
+  document.getElementById('copy').addEventListener('click', function () {
+    var done = function () { document.getElementById('copied').innerHTML = '<span class="ok">Copied</span>'; setTimeout(function () { document.getElementById('copied').textContent = ''; }, 3000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, fallback); else fallback();
+    function fallback() { var t = document.createElement('textarea'); t.value = code; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (e) { alert('Copy failed. Open the code file instead.'); } t.remove(); }
+  });
+</script>
+</body>
+</html>
