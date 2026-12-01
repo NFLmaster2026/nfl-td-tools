@@ -91,6 +91,10 @@
 #nfltd-root .pbx span{display:block;font-size:10.5px;color:#8b97a3;text-transform:uppercase}
 #nfltd-root .gh{margin:14px 0 6px;font-weight:700;color:#cfd6dd;font-size:13px}
 #nfltd-root .help li{margin:6px 0}
+#nfltd-root .gpick{margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#nfltd-root .gpick select{background:#0f1317;color:#fff;border:1px solid #4b78a8;border-radius:7px;padding:8px 10px;font-size:14px;font-weight:600;max-width:100%}
+#nfltd-root .warnbox{background:#2a1d0a;border:1px solid #8a5a00;border-radius:8px;padding:10px 12px;margin:10px 0;color:#ffd9a0;font-size:12.5px}
+#nfltd-root .warnbox b{color:#ffcc66}
 #nfltd-root .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 #nfltd-root .chip{background:#161c22;border:1px solid #2a343e;border-radius:16px;padding:5px 11px;cursor:pointer;color:#c5ccd3;font-size:12.5px}
 #nfltd-root .chip.on{background:#2b3a4a;border-color:#4b78a8;color:#fff;font-weight:600}
@@ -267,7 +271,6 @@ ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margi
   function filters(extra, props) {
     const gopt = D.games.map(g => `<option value="${esc(g.id)}" ${ST.game === g.id ? 'selected' : ''}>${esc(gameName(g))} ${ko(g.ko)}</option>`).join('');
     return `<div class=flt ${MOBILE && !ST.fopen ? 'style=display:none' : ''}>
-<select data-f=game><option value=ALL>All games</option>${gopt}</select>
 <select data-f=pos>${['ALL', 'RB', 'WR', 'TE', 'QB'].map(v => `<option ${ST.pos === v ? 'selected' : ''} value=${v}>${v === 'ALL' ? 'All positions' : v}</option>`).join('')}</select>
 ${extra ? `<label>Min value</label><select data-f=minEdge>${[[-9, 'Any'], [0, '0%'], [.1, '10%'], [.2, '20%'], [.3, '30%'], [.5, '50%']].map(([v, l]) => `<option value=${v} ${+ST.minEdge === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
 ${props ? '' : '<label>Min odds</label>'}<select data-f=minOdds ${props ? 'style=display:none' : ''}>${[[1, 'Any'], [3, '2/1+'], [5, '4/1+'], [8, '7/1+'], [11, '10/1+']].map(([v, l]) => `<option value=${v} ${+ST.minOdds === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -318,6 +321,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
       if (ST.stepOnly && x.step !== 'injury') return false;
       return true;
     }).sort((a, b) => Math.abs(b.mv) - Math.abs(a.mv) || new Date(a.g.ko) - new Date(b.g.ko) || (b.mean ?? 0) - (a.mean ?? 0));
+    h += `<div class=warnbox><b>Overs are where bet365 hides its margin.</b> Across 12,921 of this season's bet365 player prop lines, backing every <b>over lost 12%</b> while backing every <b>under lost only 1%</b>. Overs landed just 47% of the time. Longest reception overs lost 11%. Players who'd beaten the line in all of their last 6 games did no better than anyone else, so streaks are already in the price. Lean to unders, and only back an over when there's a clear reason bet365 may be behind, like a step-up or a line that hasn't moved after news.</div>`;
     h += `<div class=note>bet365's ${esc(ST.mk)} lines, biggest line moves first. Under each line is his average over his last 3 and last 6 games, and the coloured numbers are his last games, newest first: green beat the line, red didn't. There are no fair prices here on purpose: tested against 12,630 of this season's bet365 prop lines, a stats model was clearly less accurate than bet365 and its "value" picks lost money. Use this tab for line moves, form and step-ups, and your own judgement. bet365 adds most of these markets a day or two before each game.</div>`;
     if (!mks.length) return h + '<div class=note>bet365 hasn\'t priced any player markets apart from touchdowns for these games yet. Check back nearer the games.</div>';
     if (!arr.length) return h + '<div class=note>Nothing matches these filters.</div>';
@@ -352,6 +356,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
       `<div class=gh>Injury step-ups from last week (${inj.length})</div>` + listHTML(inj) + `<div class=gh>Bigger role, no injury (${role.length})</div>` + listHTML(role);
   }
   function viewGames() {
+    if (ST.game !== 'ALL') return viewOneGame(D.games.find(g => g.id === ST.game));
     let h = filters(false);
     for (const g of D.games) {
       if (ST.game !== 'ALL' && ST.game !== g.id) continue;
@@ -359,6 +364,26 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
       const tot = g.total, hp = tot != null ? (tot / 2 + g.spread / 2).toFixed(1) : '?', ap = tot != null ? (tot / 2 - g.spread / 2).toFixed(1) : '?';
       h += `<div class=gh>${esc(gameName(g))} &middot; ${ko(g.ko)} <span class=sub>expected points: ${g.away} ${ap}, ${g.home} ${hp}${g.ev ? '' : ' &middot; no bet365 prices yet'}</span></div>` + listHTML(arr);
     }
+    return h;
+  }
+  function viewOneGame(g) {
+    if (!g) { ST.game = 'ALL'; return viewGames(); }
+    const tot = g.total, hp = tot != null ? (tot / 2 + g.spread / 2).toFixed(1) : '?', ap = tot != null ? (tot / 2 - g.spread / 2).toFixed(1) : '?';
+    let h = `<div class=gh style=font-size:16px>${esc(gameName(g))} &middot; ${ko(g.ko)}</div><div class=note>Expected points: ${g.away} ${ap}, ${g.home} ${hp}.${g.ev ? '' : ' bet365 hasn\'t priced this game yet.'} Everything for this game is below: touchdown scorers first, then every player prop market bet365 has up.</div>`;
+    const news = (D.news || []).filter(n => n.g === g.id);
+    if (news.length) h += `<div class=box><h3 style=color:#ff9aa2>Injury news</h3><div class=note>${news.map(n => `<b>${esc(n.n)}</b> (${esc(n.t)} ${esc(n.pos)}): ${esc(n.st || 'no status yet')}${n.prac ? ', ' + esc(n.prac) : ''}`).join('<br>')}</div></div>`;
+    const td = Object.values(P).filter(x => x.p.g === g.id && (ST.pos === 'ALL' || x.p.pos === ST.pos)).sort((a, b) => (b.standout - a.standout) || ((b.a ? 1 : 0) - (a.a ? 1 : 0)) || ((b.edge ?? -9) - (a.edge ?? -9)));
+    h += `<div class=flt><select data-f=pos>${['ALL', 'RB', 'WR', 'TE', 'QB'].map(v => `<option ${ST.pos === v ? 'selected' : ''} value=${v}>${v === 'ALL' ? 'All positions' : v}</option>`).join('')}</select></div>`;
+    h += `<div class=gh>Anytime touchdown (${td.length})</div>` + listHTML(td);
+    const props = Object.values(PP).filter(x => x.p.g === g.id && (ST.pos === 'ALL' || x.p.pos === ST.pos));
+    const PH = '<tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games, newest first</th><th>Save</th></tr>';
+    if (props.length) h += `<div class=warnbox>Reminder: across this season's bet365 prop lines, overs lost 12% and unders lost 1%.</div>`;
+    for (const mk of Object.keys(D.markets)) {
+      const arr = props.filter(x => x.mk === mk).sort((a, b) => Math.abs(b.mv) - Math.abs(a.mv) || (b.a6 ?? 0) - (a.a6 ?? 0));
+      if (!arr.length) continue;
+      h += `<div class=gh>${esc(mk)} (${arr.length})</div>` + (MOBILE ? arr.map(propRow).join('') : `<table>${PH}${arr.map(propRow).join('')}</table>`);
+    }
+    if (!props.length) h += '<div class=note>No player prop markets for this game yet. bet365 usually adds them a day or two before kick-off.</div>';
     return h;
   }
   function settle(b) {
@@ -413,6 +438,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     let body = ST.tab === 'value' ? viewValue() : ST.tab === 'news' ? viewNews() : ST.tab === 'props' ? viewProps() : ST.tab === 'steps' ? viewSteps() : ST.tab === 'games' ? viewGames() : ST.tab === 'bets' ? viewBets(false) : ST.tab === 'results' ? viewBets(true) : viewHelp();
     root.innerHTML = `<div class=top><button class="btn x" data-act=close>Close</button><h1>NFL TD</h1><div class=meta>Week ${D.weeks.join('-')} &middot; stats to wk ${D.data_to_week} &middot; data ${ago(D.built_utc)} &middot; ${OERR ? '<span class=dn>odds error: ' + esc(OERR) + '</span>' : OAT ? 'bet365 ' + ago(OAT) : 'loading bet365...'}</div>
 <div class=tabs>${tabs.map(([k, l]) => `<div class="tab ${ST.tab === k ? 'on' : ''}" data-tab=${k}>${l}</div>`).join('')}</div>
+<div class=gpick><select data-f=game><option value=ALL>All games</option>${D.games.map(g => `<option value="${esc(g.id)}" ${ST.game === g.id ? 'selected' : ''}>${esc(gameName(g))} &middot; ${ko(g.ko)}</option>`).join('')}</select>${ST.game !== 'ALL' ? ' <button class=btn data-act=allgames>Show all games</button>' : ''}</div>
 <div style=margin-top:8px><button class=btn data-act=odds>Refresh prices</button>${MOBILE && ['value', 'props', 'steps', 'games'].includes(ST.tab) ? ` <button class=btn data-act=fopen>${ST.fopen ? 'Filters &#9652;' : 'Filters &#9662;'}</button>` : ''}</div></div><div class=wrap>${body}</div>`;
     root.scrollTop = y;
   }
@@ -439,6 +465,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     if (t.dataset.done) { e.stopPropagation(); const k = t.dataset.done; if (ST.done[k]) delete ST.done[k]; else ST.done[k] = 1; save(); render(); return; }
     if (t.dataset.act === 'close') { root.remove(); st.remove(); clearInterval(timer); return; }
     if (t.dataset.act === 'odds') { t.textContent = 'Loading...'; loadOdds(); return; }
+    if (t.dataset.act === 'allgames') { ST.game = 'ALL'; save(); render(); return; }
     if (t.dataset.act === 'fopen') { ST.fopen = !ST.fopen; save(); render(); return; }
     if (t.dataset.act === 'backup') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({stars: ST.stars, done: ST.done})], {type: 'application/json'})); a.download = 'nfl-td-bets-backup.json'; a.click(); return; }
     if (t.dataset.act === 'restore') { const i = document.createElement('input'); i.type = 'file'; i.onchange = async () => { try { const j = JSON.parse(await i.files[0].text()); Object.assign(ST.stars, j.stars || {}); Object.assign(ST.done, j.done || {}); save(); render(); } catch (err) { alert('That file could not be read.'); } }; i.click(); return; }
