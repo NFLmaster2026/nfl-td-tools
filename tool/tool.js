@@ -151,11 +151,13 @@
       const o = nm ? m[nm] : {};
       const a = o.a || null, f = o.f || null;
       const key = p.g + '|' + p.id;
-      const edge = a ? p.p * a - 1 : null;
+      const pp = p.pb ? p.pb.p : p.p;
+      const edge = a ? pp * a - 1 : null;
       const step = p.step && p.step.kind === 'injury' ? 'injury' : p.step ? 'role' : null;
       const fresh = step === 'injury' && p.step.games_after <= 1;
-      const hot = step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
-      P[key] = {p, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      const proj = !!p.pb;
+      const hot = (proj && edge != null && edge > 0) || step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
+      P[key] = {p, pp, proj, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
       for (const mk of Object.keys(D.markets)) {
         const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
         const mean = p.m ? p.m[mk] : null;
@@ -182,10 +184,13 @@
   const badge = e => e == null ? '<span class=nd>no price</span>' : `<span class="vb ${e >= .3 ? 'v3' : e >= .1 ? 'v2' : e >= 0 ? 'v1' : 'v0'}">${e >= 0 ? '+' : ''}${Math.round(e * 100)}%</span>`;
   const tags = x => {
     const p = x.p; let s = '';
+    if (x.proj) s += `<span class="tag lg">PROJECTED STEP-UP</span>`;
     if (x.step === 'injury') s += x.fresh ? '<span class="tag su">NEW STEP-UP</span>' : '<span class="tag su">STEP-UP</span>';
     else if (x.step === 'role') s += '<span class="tag ru">ROLE UP</span>';
     if (x.hot) s += '<span class="tag lg">LONG PRICE</span>';
-    if (p.season && p.season.g < 3) s += '<span class="tag ru">SMALL SAMPLE</span>';
+    if (p.season && p.season.g < 6) s += '<span class="tag ru">SMALL SAMPLE</span>';
+    if (p.rd) s += '<span class="tag ij">ROLE DOWN</span>';
+    if (p.tc) s += `<span class="tag ru">NEW TEAM (was ${esc(p.tc)})</span>`;
     if (p.inj) s += `<span class="tag ij">${esc(p.inj)}${p.injw ? ' (' + esc(p.injw) + ')' : ''}</span>`;
     else if (p.ml) s += '<span class="tag ij">Missed last game</span>';
     return s;
@@ -205,6 +210,8 @@
   function detail(x) {
     const p = x.p, s = p.step;
     let h = '';
+    if (x.proj) h += `<div class=box><h3>Projected step-up</h3><div class=note><b>${p.pb.out.map(esc).join(', ')}</b> ${p.pb.out.length > 1 ? 'are' : 'is'} ruled out (or doubtful) this week after playing last week. Half of ${p.pb.out.length > 1 ? 'their' : 'his'} chances are shared among the other ${esc(p.pos)}s on the team by their snaps, which lifts this player's fair price from ${dec(1 / p.p)} to <b>${dec(1 / x.pp)}</b>. Tested on this season's absences, this was clearly more accurate than ignoring the injury. Check the final team news before kick-off.</div></div>`;
+    if (p.rd) h += `<div class=box><h3 style=color:#ff9aa2>Role going down</h3><table class=mini><tr><th></th><th>Previous 4 games</th><th>Last 2 games</th></tr><tr><td>Snaps %</td><td>${p.rd.snp[0]}</td><td><b>${p.rd.snp[1]}</b></td></tr><tr><td>Carries + targets</td><td>${p.rd.touch[0]}</td><td><b>${p.rd.touch[1]}</b></td></tr><tr><td>Red zone touches</td><td>${p.rd.rz[0]}</td><td><b>${p.rd.rz[1]}</b></td></tr></table><div class=note>His chances are falling, so his past touchdowns may overstate him.</div></div>`;
     if (s) {
       const lab = ['Snaps %', 'Carries', 'Targets', 'Red zone touches'];
       const inj = s.kind === 'injury' && s.since;
@@ -227,7 +234,7 @@
       return `<div class="card ${x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-k="${esc(x.key)}">
 <div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><div><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div></div>
 <div class=pn data-open="${esc(x.key)}">${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${tags(x)}</div>
-<div class=pbx><div><span>Fair</span>${pr(1 / p.p)}</div><div><span>bet365</span>${pr(x.a)}</div><div><span>Value</span>${badge(x.edge)}</div></div>
+<div class=pbx><div><span>Fair</span>${pr(1 / x.pp)}</div><div><span>bet365</span>${pr(x.a)}</div><div><span>Value</span>${badge(x.edge)}</div></div>
 <div class=crow><div class=sub>Opened: ${move(x)}</div><div class=sub>1st TD ${x.f ? dec(x.f) : '-'}</div></div>
 ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margin-top:6px data-open="${esc(x.key)}">${glast(p)}</div>`}
 </div>`;
@@ -236,7 +243,7 @@ ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margi
 <td><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button></td>
 <td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
 <td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${tags(x)}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
-<td>${pr(1 / p.p)}<div class=sub>${Math.round(p.p * 100)}%</div></td><td>${pr(x.a)}</td><td>${badge(x.edge)}</td><td>${move(x)}</td><td>${x.f ? pr(x.f) : '<span class=nd>-</span>'}</td>
+<td>${pr(1 / x.pp)}<div class=sub>${Math.round(x.pp * 100)}%${x.proj ? ' (was ' + dec(1 / p.p) + ')' : ''}</div></td><td>${pr(x.a)}</td><td>${badge(x.edge)}</td><td>${move(x)}</td><td>${x.f ? pr(x.f) : '<span class=nd>-</span>'}</td>
 <td>${glast(p)}</td><td>${p.season.td}<span class=sub> in ${p.season.g}</span></td></tr>` + (open ? `<tr class=det><td colspan=10>${detail(x)}</td></tr>` : '');
   }
   const HEAD = '<tr><th></th><th></th><th>Player</th><th>Fair</th><th>bet365</th><th>Value</th><th>Opened &rarr; now</th><th>1st TD</th><th>Last 4 games (snaps, carries, targets, red zone)</th><th>Season TDs</th></tr>';
@@ -301,15 +308,17 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   function viewSteps() {
     let arr = filt(Object.values(P)).filter(x => x.step);
     arr.sort((a, b) => (b.step === 'injury') - (a.step === 'injury') || (b.fresh - a.fresh) || (b.hot - a.hot) || ((b.edge ?? -9) - (a.edge ?? -9)));
+    const proj = filt(Object.values(P)).filter(x => x.proj).sort((a, b) => (b.edge ?? -9) - (a.edge ?? -9));
     const inj = arr.filter(x => x.step === 'injury'), role = arr.filter(x => x.step === 'role');
-    return filters(false) + `<div class=note><b>NEW STEP-UP</b>: a starter at his position went out last week and this player's snaps or share of carries and targets jumped straight away. This is the angle to watch. <b>STEP-UP</b>: the same, but it started earlier, so bet365 has had time to adjust. <b>LONG PRICE</b>: bet365 still has him at 3/1 or bigger, or above fair. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
-      `<div class=gh>Injury step-ups (${inj.length})</div>` + listHTML(inj) + `<div class=gh>Bigger role, no injury (${role.length})</div>` + listHTML(role);
+    return filters(false) + `<div class=note><b>PROJECTED STEP-UP</b>: a starter at his position played last week but is ruled out or doubtful this week. The fair price already includes his share of the missing player's chances, so a value badge here means bet365 may not have caught up yet. This is the main angle to watch. <b>NEW STEP-UP</b>: a starter at his position went out last week and this player's snaps or share of carries and targets jumped straight away. This is the angle to watch. <b>STEP-UP</b>: the same, but it started earlier, so bet365 has had time to adjust. <b>LONG PRICE</b>: bet365 still has him at 3/1 or bigger, or above fair. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
+      `<div class=gh>Starter ruled out this week: projected step-ups (${proj.length})</div>` + (proj.length ? listHTML(proj) : '<div class=note>No starters ruled out yet. Injury reports come out Wednesday to Friday, and the tool picks them up within 4 hours.</div>') +
+      `<div class=gh>Injury step-ups from last week (${inj.length})</div>` + listHTML(inj) + `<div class=gh>Bigger role, no injury (${role.length})</div>` + listHTML(role);
   }
   function viewGames() {
     let h = filters(false);
     for (const g of D.games) {
       if (ST.game !== 'ALL' && ST.game !== g.id) continue;
-      const arr = filt(Object.values(P)).filter(x => x.p.g === g.id).sort((a, b) => b.p.p - a.p.p);
+      const arr = filt(Object.values(P)).filter(x => x.p.g === g.id).sort((a, b) => b.pp - a.pp);
       const tot = g.total, hp = tot != null ? (tot / 2 + g.spread / 2).toFixed(1) : '?', ap = tot != null ? (tot / 2 - g.spread / 2).toFixed(1) : '?';
       h += `<div class=gh>${esc(gameName(g))} &middot; ${ko(g.ko)} <span class=sub>expected points: ${g.away} ${ap}, ${g.home} ${hp}${g.ev ? '' : ' &middot; no bet365 prices yet'}</span></div>` + listHTML(arr);
     }
@@ -350,7 +359,8 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
 <li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, how the line has moved since it opened, the player's recent average and his last games against the line. Save a bet with the Over or Under star button. There are no fair prices on props, because a stats model tested on this season's bet365 prop lines was clearly worse than bet365.</li>
-<li><b>STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
+<li><b>STEP-UP</b>, <b>PROJECTED STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
+<li><b>ROLE DOWN</b>: his snaps or touches have dropped over the last two games, so past touchdowns may flatter him. <b>NEW TEAM</b>: he's changed team this season, so his early numbers were for another side. <b>SMALL SAMPLE</b>: fewer than 6 games this season.</li>
 <li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
 <li><b>Honest note:</b> tested on this season's games against bet365's kick-off prices, bet365 was slightly sharper than the model. Players at +30% value or more made +7% over 284 bets, but all of that came from weeks 3 to 7, and weeks 8 to 12 broke even. Injury step-ups lost money at kick-off prices. So there's no proven edge yet. The open question is whether bet365's <b>early</b> prices are slower, which the Opened &rarr; now column and your Results will show over the next few weeks.</li>
 <li>Players who missed their team's last game are hidden from the Value list by default, because their role is unknown. Tick <b>Include players who missed last game</b> to see them.</li>
@@ -376,7 +386,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     if (t.dataset.star) {
       e.stopPropagation(); const k = t.dataset.star;
       if (ST.stars[k]) delete ST.stars[k];
-      else { const x = P[k]; if (!x || !x.a) { alert('No bet365 price for this player yet, so there is nothing to save.'); return; } ST.stars[k] = {id: x.p.id, name: x.p.n, pos: x.p.pos, team: x.p.t, game: gameName(x.g), ko: x.g.ko, wk: x.g.wk || D.week, price: x.a, fair: 1 / x.p.p, step: x.step, at: new Date().toISOString()}; }
+      else { const x = P[k]; if (!x || !x.a) { alert('No bet365 price for this player yet, so there is nothing to save.'); return; } ST.stars[k] = {id: x.p.id, name: x.p.n, pos: x.p.pos, team: x.p.t, game: gameName(x.g), ko: x.g.ko, wk: x.g.wk || D.week, price: x.a, fair: 1 / x.pp, step: x.proj ? 'projected' : x.step, at: new Date().toISOString()}; }
       save(); render(); return;
     }
     if (t.dataset.mk) { ST.mk = t.dataset.mk; save(); render(); return; }

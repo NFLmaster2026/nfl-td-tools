@@ -24,7 +24,9 @@ MARKETS = {'Receptions': ['rec'], 'Receiving Yards': ['recyd'], 'Rushing Yards':
            'Longest Rush': ['lrush'], 'Passing + Rushing Yards': ['pyd', 'rushyd']}
 POISSON = {'TD Passes', 'Interceptions'}
 SH = ['s_car', 's_rzcar', 's_glcar', 's_tgt', 's_rztgt', 's_i10tgt']
-FEAT = ['p_s_glcar', 'p_s_rzcar', 'p_s_car', 'p_s_rztgt', 'p_s_i10tgt', 'p_s_tgt', 'l_s_rzcar', 'l_s_tgt', 'l_snp', 'p_td']
+# recent touchdowns are left out on purpose: tested, they add nothing once chances are in, and they
+# made the model chase players whose chances had already gone
+FEAT = ['p_s_glcar', 'p_s_rzcar', 'p_s_car', 'p_s_rztgt', 'p_s_i10tgt', 'p_s_tgt', 'l_s_rzcar', 'l_s_tgt', 'l_snp']
 TEAMS = {'ARI': 'Arizona Cardinals', 'ATL': 'Atlanta Falcons', 'BAL': 'Baltimore Ravens', 'BUF': 'Buffalo Bills',
          'CAR': 'Carolina Panthers', 'CHI': 'Chicago Bears', 'CIN': 'Cincinnati Bengals', 'CLE': 'Cleveland Browns',
          'DAL': 'Dallas Cowboys', 'DEN': 'Denver Broncos', 'DET': 'Detroit Lions', 'GB': 'Green Bay Packers',
@@ -284,6 +286,9 @@ def main():
                                       r.report_primary_injury if isinstance(r.report_primary_injury, str) else None)
            for r in inj.itertuples()}
     game_week = dict(zip(week_games.game_id, week_games.week.astype(int)))
+    for nm in filter(None, os.environ.get('NFL_FAKE_OUT', '').split(',')):  # testing only
+        for r in rnow[rnow.full_name == nm].itertuples():
+            for w_ in weeks: INJ[(r.gsis_id, w_)] = ('Out', 'Test')
 
     # synthetic rows for this week's games
     cur = t[(t.season == S) & (t.played == 1)]
@@ -307,7 +312,10 @@ def main():
     th = fit(hist)
     up = t[(t.syn == 1) & (t.n_prev >= 1)].copy()
     X, P = design(up)
-    up['p'] = 1 - np.exp(-lam(th, X, P, up.ipts.values))
+    up['lam'] = lam(th, X, P, up.ipts.values)
+    up['p'] = 1 - np.exp(-up.lam)
+    nf = len(FEAT)
+    up['lin'] = np.exp(th[nf + 4]) * up.ipts.values * (X @ np.exp(th[:nf]))  # the part that comes from his own chances
 
     # quick self-check on this season (in-sample, just to log)
     Xh, Ph = design(hist[hist.season == S]); ph = 1 - np.exp(-lam(th, Xh, Ph, hist[hist.season == S].ipts.values))
@@ -458,6 +466,42 @@ def main():
                 f = grp.iloc[0]
                 opening_props.setdefault((g.game_id, mm.group(1)), {})[mm.group(2)] = [float(f.line), float(f.price) if f.price == f.price else None, float(f.under) if isinstance(f.under, str) else None, f.seen_utc]
 
+    # ---------------- projected step-ups: a starter who played last week is ruled out this week.
+    # Half his chances go to teammates at his position, shared by their snaps (tested on this
+    # season's absences: clearly better than ignoring the absence, and well calibrated).
+    boost = {}
+    for (gid, team, pos), grp in up.groupby(['game_id', 'team', 'pos']):
+        wk_ = game_week[gid]
+        outs = []
+        top = grp.lin.idxmax()
+        for r in grp.itertuples():
+            st_ = INJ.get((r.pid, wk_), (None, None))[0]
+            L = logs.get(r.pid, [])
+            tw = team_games.get(team, [])
+            played_last = bool(L) and bool(tw) and L[-1][0] == max(tw)
+            if st_ in ('Out', 'Doubtful') and played_last and (np.mean([x[2] for x in L[-4:]]) >= 40 or r.Index == top):
+                outs.append(r)
+        if not outs: continue
+        mates = grp[~grp.pid.isin([o.pid for o in outs])]
+        mates = mates[[INJ.get((q, wk_), (None, None))[0] not in ('Out', 'Doubtful') for q in mates.pid]]
+        if mates.empty: continue
+        wts = mates.p_snp.fillna(0).clip(lower=0.05); wts = wts / wts.sum()
+        extra = 0.5 * sum(o.lin for o in outs)
+        for (i, r), wt in zip(mates.iterrows(), wts):
+            boost[i] = {'p': r1(1 - np.exp(-(r.lam + wt * extra)), 4), 'out': [o.name for o in outs]}
+
+    # ---------------- role going down, and players who changed team this season
+    team_hist = cs[cs.played == 1].sort_values('week').groupby('pid').team.apply(list).to_dict()
+    def role_down(L):
+        if len(L) < 5: return None
+        last2, prev = L[-2:], L[-6:-2]
+        sb, sa = np.mean([x[2] for x in prev]), np.mean([x[2] for x in last2])
+        cb, ca = np.mean([x[3] + x[4] for x in prev]), np.mean([x[3] + x[4] for x in last2])
+        zb, za = np.mean([x[5] for x in prev]), np.mean([x[5] for x in last2])
+        if (sb - sa >= 15 or (cb >= 4 and ca <= 0.6 * cb)) and za <= zb:
+            return {'snp': [round(sb), round(sa)], 'touch': [round(cb, 1), round(ca, 1)], 'rz': [round(zb, 1), round(za, 1)]}
+        return None
+
     players = []
     for p in up.sort_values(['game_id', 'team', 'p'], ascending=[True, True, False]).itertuples():
         names = {k[1] for k in opening if k[0] == p.game_id}
@@ -472,7 +516,9 @@ def main():
         L = logs.get(p.pid, [])
         tw = team_games.get(p.team, [])
         missed_last = bool(tw) and (not L or L[-1][0] != max(tw))
-        players.append({'id': p.pid, 'ml': missed_last, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
+        th_ = team_hist.get(p.pid, [])
+        prev_team = next((x for x in reversed(th_) if x != p.team), None) if th_ and th_[-1] != p.team or len(set(th_)) > 1 else None
+        players.append({'id': p.pid, 'ml': missed_last, 'pb': boost.get(p.Index), 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
                         'p': r1(p.p, 4), 'inj': st, 'injw': injury,
                         'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'), 'm': prop_out(p.Index),
                         'op': opening_props.get((p.game_id, bk)) if bk else None,
