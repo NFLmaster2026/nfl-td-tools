@@ -28,7 +28,7 @@ def get(path, **params):
                     if 'remaining' in h.lower():
                         try:
                             if int(float(v)) < SAFE_LEFT:
-                                sys.exit(f'Only {v} requests left this hour, so skipping this run to leave them for the football tool')
+                                print(f'Only {v} requests left this hour, so skipping this run to leave them for the football tool'); sys.exit(0)
                         except ValueError:
                             pass
                 return json.loads(r.read().decode())
