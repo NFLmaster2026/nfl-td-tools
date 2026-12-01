@@ -165,7 +165,7 @@
       const mates = (p.step && p.step.mates) || [];
       const stillOut = step === 'injury' && mates.length && mates.every(m => /Out|Injured reserve|Doubtful/.test(m.this_week));
       const mayReturn = step === 'injury' && mates.some(m => /Questionable|Playing|practice/i.test(m.this_week));
-      const hot = (proj && edge != null && edge > 0) || step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
+      const hot = edge != null && edge > 0 && (proj || step === 'injury') && !p.ml && p.inj !== 'Out';
       P[key] = {p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd && !p.ml, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
       for (const mk of Object.keys(D.markets)) {
         const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
@@ -347,7 +347,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     arr.sort((a, b) => (b.step === 'injury') - (a.step === 'injury') || (b.fresh - a.fresh) || (b.hot - a.hot) || ((b.edge ?? -9) - (a.edge ?? -9)));
     const proj = filt(Object.values(P)).filter(x => x.proj).sort((a, b) => (b.edge ?? -9) - (a.edge ?? -9));
     const inj = arr.filter(x => x.step === 'injury'), role = arr.filter(x => x.step === 'role');
-    return filters(false) + `<div class=note><b>PROJECTED STEP-UP</b>: a starter at his position played last week but is ruled out or doubtful this week. The fair price already includes his share of the missing player's chances, so a value badge here means bet365 may not have caught up yet. This is the main angle to watch. <b>NEW STEP-UP</b>: a starter at his position went out last week and this player's snaps or share of carries and targets jumped straight away. This is the angle to watch. <b>STEP-UP</b>: the same, but it started earlier, so bet365 has had time to adjust. <b>LONG PRICE</b>: bet365 still has him at 3/1 or bigger, or above fair. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
+    return filters(false) + `<div class=note><b>PROJECTED STEP-UP</b>: a starter at his position played last week but is ruled out or doubtful this week. The fair price already includes his share of the missing player's chances, so a value badge here means bet365 may not have caught up yet. This is the main angle to watch. <b>NEW STEP-UP</b>: a starter at his position went out last week and this player's snaps or share of carries and targets jumped straight away. This is the angle to watch. <b>STEP-UP</b>: the same, but it started earlier, so bet365 has had time to adjust. <b>LONG PRICE</b>: bet365's price is bigger than his fair price. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
       `<div class=gh>Starter ruled out this week: projected step-ups (${proj.length})</div>` + (proj.length ? listHTML(proj) : '<div class=note>No starters ruled out yet. Injury reports come out Wednesday to Friday, and the tool picks them up within 4 hours.</div>') +
       `<div class=gh>Injury step-ups from last week (${inj.length})</div>` + listHTML(inj) + `<div class=gh>Bigger role, no injury (${role.length})</div>` + listHTML(role);
   }
