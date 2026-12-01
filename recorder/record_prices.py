@@ -65,6 +65,7 @@ def main():
         res = get('odds/multi', eventIds=','.join(str(e['id']) for e in batch), bookmakers=BOOK)
         for ev in res if isinstance(res, list) else [res]:
             rows += rows_for(ev, seen)
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
     state = json.load(open(STATE)) if os.path.exists(STATE) else {}
     changed = []
     for r in rows:
