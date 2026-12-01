@@ -117,24 +117,38 @@ def prepare(t):
     return t.sort_values(['pid', 'key']).reset_index(drop=True)
 
 
-def rolling(t, hl=3.0, season_pen=0.35):
+def rolling(t, hl=3.0, season_pen=0.35, miss_w=0.5):
+    """Decayed averages of each player's shares over his PRIOR games.
+    Team games he missed count as games with no role (weight miss_w), so a player
+    who hasn't played for weeks loses the role he had before."""
     cols = SH + ['snp', 'td']
     out = {f'{p}_{c}': np.full(len(t), np.nan) for p in ('p', 'l') for c in cols}
-    out['n_prev'] = np.zeros(len(t))
+    out['n_prev'] = np.zeros(len(t)); out['missed'] = np.zeros(len(t))
     a = 0.5 ** (1 / hl)
+    played = t[(t.played == 1) & (t.get('syn', 0) == 0)] if 'syn' in t else t[t.played == 1]
+    sched = played.groupby(['season', 'team']).week.apply(lambda s: np.array(sorted(set(s)))).to_dict()
     for _, g in t.groupby('pid', sort=False):
-        idx = g.index.values; X = g[cols].values; pl = g.played.values; se = g.season.values
-        acc = np.zeros(len(cols)); w = 0.0; n = 0; last = None; prev = None
+        idx = g.index.values; X = g[cols].values; pl = g.played.values; se = g.season.values; tm = g.team.values; wk = g.week.values
+        acc = np.zeros(len(cols)); w = 0.0; n = 0; last = None; prev = None; lastw = None; lastteam = None; miss_run = 0
         for j, i in enumerate(idx):
             if prev is not None and se[j] != prev:
-                acc *= season_pen; w *= season_pen; last = None; n = 0
+                acc *= season_pen; w *= season_pen; last = None; n = 0; lastw = None; miss_run = 0
+            if lastw is not None and tm[j] == lastteam:
+                sw = sched.get((se[j], tm[j]))
+                if sw is not None:
+                    m = int(((sw > lastw) & (sw < wk[j])).sum())
+                    for _ in range(m):
+                        acc = acc * a; w = w * a + miss_w
+                    if m: last = np.zeros(len(cols)); miss_run += m
             if w > 0:
                 for k, c in enumerate(cols): out[f'p_{c}'][i] = acc[k] / w
                 out['n_prev'][i] = n
             if last is not None:
                 for k, c in enumerate(cols): out[f'l_{c}'][i] = last[k]
+            out['missed'][i] = miss_run
             if pl[j]:
-                acc = acc * a + X[j]; w = w * a + 1; n += 1; last = X[j]
+                acc = acc * a + X[j]; w = w * a + 1; n += 1; last = X[j]; miss_run = 0
+                lastw = wk[j]; lastteam = tm[j]
             prev = se[j]
     for k, v in out.items():
         t[k] = v
