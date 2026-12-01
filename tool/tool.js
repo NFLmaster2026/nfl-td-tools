@@ -166,6 +166,7 @@
         const side = eo == null ? null : (eu == null || eo >= eu) ? 'over' : 'under';
         const op = p.op && p.op[mk];
         PP[key + '|' + mk] = {p, g, mk, key: key + '|' + mk, line: b.line, over: b.over, under: b.under, mean, po, eo, eu, side, best: side === 'over' ? eo : side === 'under' ? eu : null, step, fresh, op, mv: op ? b.line - op[0] : 0, vals: (p.log || []).map(l => propVal(mk, l))};
+        { const v = PP[key + '|' + mk].vals.filter(Boolean).slice(-6).map(a => a[1]), v3 = v.slice(-3); PP[key + '|' + mk].a6 = v.length ? v.reduce((s, z) => s + z, 0) / v.length : null; PP[key + '|' + mk].a3 = v3.length ? v3.reduce((s, z) => s + z, 0) / v3.length : null; }
       }
     }
   }
@@ -278,12 +279,12 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 
     if (MOBILE) return `<div class="card ${done ? 'done' : ''}"><div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div>
 <div class=pn>${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}</div>
-<div class=pbx><div><span>Line</span><b>${x.line}</b><i>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</i></div><div><span>Over</span>${pr(x.over)}</div><div><span>Under</span>${pr(x.under)}</div></div>
+<div class=pbx><div><span>Line</span><b>${x.line}</b><div class=sub>last 3 avg ${x.a3 != null ? x.a3.toFixed(1) : '-'}</div></div><div><span>Over</span>${pr(x.over)}</div><div><span>Under</span>${pr(x.under)}</div></div>
 <div class=crow><div></div><div>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</div></div>
 <div style=margin-top:6px>${hits(x)}</div><div class=sub style=margin-top:4px>Opened: ${pmove(x)}</div></div>`;
     return `<tr class="${done ? 'done' : ''}"><td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
 <td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}${p.inj ? '<span class="tag ij">' + esc(p.inj) + '</span>' : ''}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
-<td><b>${x.line}</b><div class=sub>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</div></td>
+<td><b>${x.line}</b><div class=sub>last 3 avg ${x.a3 != null ? x.a3.toFixed(1) : '-'}</div><div class=sub>last 6 avg ${x.a6 != null ? x.a6.toFixed(1) : '-'}</div></td>
 <td>${pr(x.over)}</td><td>${pr(x.under)}</td><td>${pmove(x)}</td><td>${hits(x)}</td><td style=white-space:nowrap>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</td></tr>`;
   }
   function viewProps() {
@@ -300,7 +301,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
       if (ST.stepOnly && x.step !== 'injury') return false;
       return true;
     }).sort((a, b) => Math.abs(b.mv) - Math.abs(a.mv) || new Date(a.g.ko) - new Date(b.g.ko) || (b.mean ?? 0) - (a.mean ?? 0));
-    h += `<div class=note>bet365's ${esc(ST.mk)} lines, biggest line moves first. Under each line is the player's average over his recent full games, and the coloured numbers are his last games, newest first: green beat the line, red didn't. There are no fair prices here on purpose: tested against 12,630 of this season's bet365 prop lines, a stats model was clearly less accurate than bet365 and its "value" picks lost money. Use this tab for line moves, form and step-ups, and your own judgement. bet365 adds most of these markets a day or two before each game.</div>`;
+    h += `<div class=note>bet365's ${esc(ST.mk)} lines, biggest line moves first. Under each line is his average over his last 3 and last 6 games, and the coloured numbers are his last games, newest first: green beat the line, red didn't. There are no fair prices here on purpose: tested against 12,630 of this season's bet365 prop lines, a stats model was clearly less accurate than bet365 and its "value" picks lost money. Use this tab for line moves, form and step-ups, and your own judgement. bet365 adds most of these markets a day or two before each game.</div>`;
     if (!mks.length) return h + '<div class=note>bet365 hasn\'t priced any player markets apart from touchdowns for these games yet. Check back nearer the games.</div>';
     if (!arr.length) return h + '<div class=note>Nothing matches these filters.</div>';
     return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games, newest first</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
