@@ -39,14 +39,27 @@ TEAMS = {'ARI': 'Arizona Cardinals', 'ATL': 'Atlanta Falcons', 'BAL': 'Baltimore
 
 # ---------------------------------------------------------------- downloads
 def fetch(url, name, fresh=True):
+    """Download a file, retrying temporary GitHub errors. If it still fails, use the last good copy."""
+    import time
     os.makedirs(DATA, exist_ok=True)
     p = os.path.join(DATA, name)
-    if fresh or not os.path.exists(p):
-        if not os.environ.get('NFL_OFFLINE'):
-            req = urllib.request.Request(url, headers={'User-Agent': 'nfl-td-tools'})
-            with urllib.request.urlopen(req, timeout=300) as r, open(p + '.part', 'wb') as f:
-                f.write(r.read())
-            os.replace(p + '.part', p)
+    if (fresh or not os.path.exists(p)) and not os.environ.get('NFL_OFFLINE'):
+        err = None
+        for attempt in range(5):
+            try:
+                req = urllib.request.Request(url, headers={'User-Agent': 'nfl-td-tools'})
+                with urllib.request.urlopen(req, timeout=300) as r, open(p + '.part', 'wb') as f:
+                    f.write(r.read())
+                os.replace(p + '.part', p)
+                err = None
+                break
+            except Exception as e:
+                err = e; time.sleep(10 * (attempt + 1))
+        if err is not None:
+            if os.path.exists(p):
+                print(f'could not refresh {name} ({err}), using the last good copy')
+            else:
+                raise err
     return p
 
 
