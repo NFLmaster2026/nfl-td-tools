@@ -173,7 +173,7 @@
   function pOver(mk, mean, line) {
     const q = D.pq[mk]; if (!q) return null;
     if (q.type === 'pois') { const lam = mean * q.scale; let c = 0, t = Math.exp(-lam); for (let k = 0; k <= Math.floor(line); k++) { c += t; t *= lam / (k + 1); } return Math.min(.99, Math.max(.01, 1 - c)); }
-    const b = mean < q.edges[0] ? 0 : mean < q.edges[1] ? 1 : 2, x = line / mean, arr = q.q[b];
+    const b = q.edges.filter(e => mean >= e).length, x = line / mean, arr = q.q[b];
     let n = 0; for (const v of arr) if (v > x) n++;
     return Math.min(.99, Math.max(.01, (n + .5) / 100));
   }

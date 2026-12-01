@@ -414,10 +414,29 @@ def main():
         if mk in POISSON:
             PQ[mk] = {'type': 'pois', 'scale': r1(y.sum() / m.sum(), 3)}
             continue
-        edges = list(np.quantile(m, [1 / 3, 2 / 3]))
+        edges = list(np.quantile(m, [.2, .4, .6, .8]))
         bins = np.digitize(m, edges)
         PQ[mk] = {'type': 'ratio', 'edges': [r1(e, 2) for e in edges],
-                  'q': [[r1(v, 3) for v in np.percentile((y / m)[bins == b], np.arange(1, 100))] for b in range(3)]}
+                  'q': [[r1(v, 3) for v in np.percentile((y / m)[bins == b], np.arange(1, 100))] for b in range(len(edges) + 1)]}
+    if os.environ.get('NFL_BACKTEST'):
+        hq = hp[hp.season == S - 1]; BQ = {}
+        for mk, parts in MARKETS.items():
+            if mk in POISSON:
+                m = hq['pm_' + mk].fillna(0); y = sum(hq[c] for c in parts); ok = (m > .4) & (hq.pos == 'QB')
+                BQ[mk] = {'type': 'pois', 'scale': r1(y[ok].sum() / m[ok].sum(), 3)}; continue
+            m = hq['pm_' + mk].fillna(0); y = sum(hq[c] for c in parts)
+            ok = m > (0.4 if mk in ('Receptions', 'Rush Attempts', 'Completions', 'Passing Attempts') else 4)
+            if mk in ('Completions', 'Passing Attempts', 'Passing Yards', 'Passing + Rushing Yards'): ok &= hq.pos == 'QB'
+            m, y = m[ok], y[ok]; edges = list(np.quantile(m, [.2, .4, .6, .8])); bins = np.digitize(m, edges)
+            BQ[mk] = {'type': 'ratio', 'edges': [r1(e, 2) for e in edges], 'q': [[r1(v, 3) for v in np.percentile((y / m)[bins == b], np.arange(1, 100))] for b in range(5)]}
+        rows = {}
+        for r in t[(t.syn == 0) & (t.played == 1) & (t.season == S)].itertuples():
+            ms = {mk: r1(getattr(r, 'pm_' + mk.replace(' ', '_').replace('+', '_')), 2) for mk in []}
+            rows.setdefault(nn(r.name), {})[int(r.week)] = [[r1(t.at[r.Index, 'pm_' + mk], 2) for mk in MARKETS], [float(sum(getattr(r, c) for c in parts)) for parts in MARKETS.values()]]
+        os.makedirs(os.path.join(ROOT, 'backtest'), exist_ok=True)
+        json.dump({'markets': list(MARKETS), 'pq': BQ, 'rows': rows}, open(os.path.join(ROOT, 'backtest', 'props2026.json'), 'w'), separators=(',', ':'))
+        print('wrote props backtest file')
+
     def prop_out(i):
         out = {}
         for mk in MARKETS:
