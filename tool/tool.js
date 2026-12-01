@@ -1,0 +1,315 @@
+(() => {
+  const OLD = document.getElementById('nfltd-root');
+  if (OLD) { OLD.remove(); document.getElementById('nfltd-style')?.remove(); return; }
+  const MOBILE = __MOBILE__;
+  const DATA_URL = 'https://raw.githubusercontent.com/NFLmaster2026/nfl-td-tools/main/data/nfl/week.json';
+  const ODDS_KEY = '__ODDS_KEY__', OBASE = 'https://api.odds-api.io/v3/';
+  const LS = 'nfltd_v1';
+  const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } };
+  const ST = Object.assign({stars: {}, done: {}, minEdge: 0, pos: 'ALL', game: 'ALL', minOdds: 1, hideDone: false, tab: 'value', q: ''}, load());
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(ST)); } catch (e) {} };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const nn = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.'\-]/g, ' ').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/\s+/g, '');
+  const loose = s => { const w = String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.'\-]/g, ' ').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').trim().split(/\s+/); return w.length > 1 ? w[0][0] + w[w.length - 1] : w.join(''); };
+  const FR = [[1,5],[2,9],[1,4],[2,7],[3,10],[1,3],[4,11],[2,5],[4,9],[1,2],[8,15],[4,7],[8,13],[4,6],[8,11],[4,5],[5,6],[10,11],[1,1],[11,10],[6,5],[5,4],[11,8],[6,4],[13,8],[7,4],[15,8],[2,1],[9,4],[5,2],[11,4],[3,1],[10,3],[7,2],[4,1],[9,2],[5,1],[11,2],[6,1],[13,2],[7,1],[15,2],[8,1],[17,2],[9,1],[10,1],[11,1],[12,1],[14,1],[16,1],[18,1],[20,1],[22,1],[25,1],[28,1],[33,1],[40,1],[50,1],[66,1],[80,1],[100,1],[125,1],[150,1],[200,1]];
+  const frac = d => { if (!d || d <= 1) return ''; const x = d - 1; let b = FR[0]; for (const f of FR) if (Math.abs(f[0] / f[1] - x) < Math.abs(b[0] / b[1] - x)) b = f; return b[1] === 1 ? b[0] + '/1' : b[0] + '/' + b[1]; };
+  const dec = d => d ? (d >= 10 ? d.toFixed(1) : d.toFixed(2)) : '';
+  const pr = d => d ? `<b>${dec(d)}</b><i>${frac(d)}</i>` : '<span class=nd>-</span>';
+  const ko = s => new Date(s).toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+  const ago = s => { if (!s) return ''; const m = Math.round((Date.now() - new Date(s)) / 60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+
+  // ---------- styles ----------
+  const css = `
+#nfltd-root{position:fixed;inset:0;z-index:2147483646;background:#0b0d10;color:#e8eaed;font:13px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;overflow:auto;-webkit-text-size-adjust:100%}
+#nfltd-root *{box-sizing:border-box}
+#nfltd-root .top{position:${MOBILE ? 'static' : 'sticky'};top:0;z-index:3;background:#12161b;border-bottom:1px solid #263039;padding:10px 14px}
+#nfltd-root h1{font-size:17px;margin:0 8px 0 0;display:inline-block;color:#fff}
+#nfltd-root .meta{color:#8b97a3;font-size:12px;display:inline-block}
+#nfltd-root .btn{background:#1d252d;color:#e8eaed;border:1px solid #33404c;border-radius:7px;padding:6px 10px;font-size:13px;cursor:pointer}
+#nfltd-root .btn:hover{background:#26313b}
+#nfltd-root .btn.x{float:right;background:#3a1f22;border-color:#5b2c31}
+#nfltd-root .tabs{display:${MOBILE ? 'grid' : 'flex'};grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+#nfltd-root .tab{background:#161c22;border:1px solid #2a343e;border-radius:7px;padding:7px 12px;cursor:pointer;color:#c5ccd3;text-align:center}
+#nfltd-root .tab.on{background:#1f6feb;border-color:#1f6feb;color:#fff;font-weight:600}
+#nfltd-root .flt{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+#nfltd-root .flt select,#nfltd-root .flt input{background:#0f1317;color:#e8eaed;border:1px solid #33404c;border-radius:6px;padding:6px 8px;font-size:13px}
+#nfltd-root .flt label{color:#9aa6b2;font-size:12px}
+#nfltd-root .wrap{padding:12px 14px 60px}
+#nfltd-root table{border-collapse:collapse;width:100%}
+#nfltd-root th{position:sticky;top:${MOBILE ? '0' : '0'};background:#12161b;color:#8b97a3;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.03em;text-align:left;padding:7px 6px;border-bottom:1px solid #263039}
+#nfltd-root td{padding:7px 6px;border-bottom:1px solid #1a2128;vertical-align:middle}
+#nfltd-root tr.row{cursor:pointer}
+#nfltd-root tr.row:hover td{background:#121a22}
+#nfltd-root tr.done td{opacity:.45}
+#nfltd-root tr.hot td{background:#2a2410}
+#nfltd-root .pn{font-weight:600;color:#fff}
+#nfltd-root .sub{color:#8b97a3;font-size:11.5px}
+#nfltd-root b{font-weight:700}
+#nfltd-root td i,#nfltd-root .card i{font-style:normal;color:#8b97a3;font-size:11px;margin-left:4px}
+#nfltd-root .nd{color:#55606b}
+#nfltd-root .vb{display:inline-block;border-radius:5px;padding:2px 7px;font-weight:700;font-size:12px;white-space:nowrap}
+#nfltd-root .v3{background:#0f5132;color:#7ee2a8;border:1px solid #198754}
+#nfltd-root .v2{background:#14361f;color:#9fd8b0;border:1px solid #2a6b3f}
+#nfltd-root .v1{background:#1b2229;color:#c5ccd3;border:1px solid #2f3a44}
+#nfltd-root .v0{background:transparent;color:#d9777f;border:1px solid #4a2a2e}
+#nfltd-root .tag{display:inline-block;font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;margin-left:5px;vertical-align:1px}
+#nfltd-root .su{background:#5c3d00;color:#ffd27a;border:1px solid #9a6a00}
+#nfltd-root .ru{background:#1d2a3a;color:#9cc3ff;border:1px solid #2d4b70}
+#nfltd-root .ij{background:#3a1f22;color:#ff9aa2;border:1px solid #5b2c31}
+#nfltd-root .lg{background:#3d2e00;color:#ffd27a;border:1px solid #806000}
+#nfltd-root .star,#nfltd-root .tick{font-size:18px;cursor:pointer;user-select:none;color:#55606b;background:none;border:0;padding:0 2px}
+#nfltd-root .star.on{color:#ffcc33}
+#nfltd-root .tick.on{color:#3fb950}
+#nfltd-root .mv{font-size:11.5px}
+#nfltd-root .up{color:#7ee2a8}
+#nfltd-root .dn{color:#ff9aa2}
+#nfltd-root .gl{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#b8c2cc;white-space:nowrap}
+#nfltd-root .det td{background:#0f1419;padding:10px 12px}
+#nfltd-root .box{background:#141b22;border:1px solid #263039;border-radius:8px;padding:10px 12px;margin:6px 0}
+#nfltd-root .box h3{margin:0 0 6px;font-size:13px;color:#ffd27a}
+#nfltd-root .mini th,#nfltd-root .mini td{position:static;padding:3px 7px;font-size:12px;border-bottom:1px solid #1d252d;text-align:right}
+#nfltd-root .mini th:first-child,#nfltd-root .mini td:first-child{text-align:left}
+#nfltd-root .note{color:#9aa6b2;font-size:12px;margin:8px 0}
+#nfltd-root .sum{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 12px}
+#nfltd-root .sum div{background:#141b22;border:1px solid #263039;border-radius:8px;padding:8px 12px;min-width:90px}
+#nfltd-root .sum b{display:block;font-size:17px}
+#nfltd-root .won{color:#3fb950;font-weight:700}
+#nfltd-root .lost{color:#ff7b85;font-weight:700}
+#nfltd-root .void{color:#8b97a3;font-weight:700}
+#nfltd-root .card{background:#11171d;border:1px solid #222c35;border-radius:10px;padding:10px 12px;margin:0 0 9px}
+#nfltd-root .card.hot{border-color:#9a6a00;background:#1d1a0d}
+#nfltd-root .card.done{opacity:.5}
+#nfltd-root .crow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#nfltd-root .pbx{display:flex;gap:8px;margin:8px 0 4px}
+#nfltd-root .pbx div{flex:1;background:#0c1116;border:1px solid #222c35;border-radius:7px;padding:6px 8px;text-align:center}
+#nfltd-root .pbx span{display:block;font-size:10.5px;color:#8b97a3;text-transform:uppercase}
+#nfltd-root .gh{margin:14px 0 6px;font-weight:700;color:#cfd6dd;font-size:13px}
+#nfltd-root .help li{margin:6px 0}
+`;
+  const st = document.createElement('style'); st.id = 'nfltd-style'; st.textContent = css; document.head.appendChild(st);
+  const root = document.createElement('div'); root.id = 'nfltd-root'; document.body.appendChild(root);
+  root.innerHTML = '<div class=wrap>Loading NFL data...</div>';
+
+  let D = null, ODDS = {}, OAT = null, OERR = null, OPEN = null;
+  const P = {};  // computed per player-game
+
+  // ---------- data ----------
+  async function loadData() {
+    const r = await fetch(DATA_URL + '?t=' + Math.floor(Date.now() / 300000), {cache: 'no-store'});
+    if (!r.ok) throw new Error('NFL data ' + r.status);
+    D = await r.json();
+  }
+  const oget = async path => { const r = await fetch(OBASE + path + (path.includes('?') ? '&' : '?') + 'apiKey=' + ODDS_KEY, {cache: 'no-store'}); if (!r.ok) throw new Error('odds ' + r.status); return r.json(); };
+  async function loadOdds() {
+    try {
+      // fill in any game the data file couldn't link to a bet365 event
+      const miss = D.games.filter(g => !g.ev);
+      if (miss.length) {
+        const evs = await oget('events?sport=american-football&league=usa-nfl&status=pending');
+        for (const g of miss) { const e = evs.find(e => e.home === g.homeName && e.away === g.awayName && Math.abs(new Date(e.date) - new Date(g.ko)) < 3 * 864e5); if (e) g.ev = e.id; }
+      }
+      const ids = D.games.map(g => g.ev).filter(Boolean);
+      const out = {};
+      for (let i = 0; i < ids.length; i += 10) {
+        const res = await oget('odds/multi?eventIds=' + ids.slice(i, i + 10).join(',') + '&bookmakers=Bet365');
+        for (const ev of (Array.isArray(res) ? res : [res])) {
+          const m = {};
+          for (const mk of ((ev.bookmakers || {}).Bet365 || [])) {
+            if (mk.name !== 'Player Props') continue;
+            for (const o of mk.odds || []) { const mm = String(o.label || '').match(/^(.*) \((Anytime TD|First TD Scorer)\)$/); if (!mm) continue; (m[mm[1]] = m[mm[1]] || {})[mm[2] === 'Anytime TD' ? 'a' : 'f'] = +o.over; }
+          }
+          out[ev.id] = m;
+        }
+      }
+      ODDS = out; OAT = new Date(); OERR = null;
+    } catch (e) { OERR = e.message; }
+    compute(); render();
+  }
+
+  function compute() {
+    for (const p of D.players) {
+      const g = D.games.find(x => x.id === p.g); const m = (g && ODDS[g.ev]) || {};
+      let nm = p.bk && m[p.bk] ? p.bk : null;
+      if (!nm) nm = Object.keys(m).find(k => nn(k) === nn(p.n)) || null;
+      if (!nm) { const c = Object.keys(m).filter(k => loose(k) === loose(p.n)); if (c.length === 1) nm = c[0]; }
+      const o = nm ? m[nm] : {};
+      const a = o.a || null, f = o.f || null;
+      const key = p.g + '|' + p.id;
+      const edge = a ? p.p * a - 1 : null;
+      const step = p.step && p.step.kind === 'injury' ? 'injury' : p.step ? 'role' : null;
+      const hot = step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
+      P[key] = {p, g, a, f, edge, key, step, hot, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+    }
+  }
+
+  // ---------- helpers ----------
+  const badge = e => e == null ? '<span class=nd>no price</span>' : `<span class="vb ${e >= .3 ? 'v3' : e >= .1 ? 'v2' : e >= 0 ? 'v1' : 'v0'}">${e >= 0 ? '+' : ''}${Math.round(e * 100)}%</span>`;
+  const tags = x => {
+    const p = x.p; let s = '';
+    if (x.step === 'injury') s += '<span class="tag su">STEP-UP</span>';
+    else if (x.step === 'role') s += '<span class="tag ru">ROLE UP</span>';
+    if (x.hot) s += '<span class="tag lg">LONG PRICE</span>';
+    if (p.inj) s += `<span class="tag ij">${esc(p.inj)}${p.injw ? ' (' + esc(p.injw) + ')' : ''}</span>`;
+    else if (p.ml) s += '<span class="tag ij">Missed last game</span>';
+    return s;
+  };
+  const move = x => { if (!x.open || !x.a) return '<span class=nd>-</span>'; const d = x.a - x.open; const c = Math.abs(d) < .01 ? '' : d < 0 ? 'dn' : 'up'; return `<span class="mv ${c}">${dec(x.open)} &rarr; ${dec(x.a)}</span><div class=sub>${ago(x.openAt)}</div>`; };
+  const glast = p => (p.log || []).slice(-4).map(l => `<div class=gl>wk${String(l[0]).padStart(2)} ${String(l[2]).padStart(3)}% ${String(l[3]).padStart(2)}c ${String(l[4]).padStart(2)}t ${String(l[5]).padStart(2)}rz ${l[7] ? '<b style=color:#3fb950>' + l[7] + 'TD</b>' : ''}</div>`).join('');
+  const gameName = g => g ? `${g.away} @ ${g.home}` : '';
+  const filt = (arr) => arr.filter(x => {
+    if (ST.game !== 'ALL' && x.p.g !== ST.game) return false;
+    if (ST.pos !== 'ALL' && x.p.pos !== ST.pos) return false;
+    if (ST.hideDone && ST.done[x.key]) return false;
+    if (ST.q && !nn(x.p.n).includes(nn(ST.q))) return false;
+    if (ST.minOdds > 1 && (!x.a || x.a < ST.minOdds)) return false;
+    return true;
+  });
+
+  function detail(x) {
+    const p = x.p, s = p.step;
+    let h = '';
+    if (s) {
+      const lab = ['Snaps %', 'Carries', 'Targets', 'Red zone touches'];
+      h += `<div class=box><h3>${s.kind === 'injury' ? 'Injury step-up' : 'Bigger role'} in week ${s.last_week}</h3>`;
+      if (s.mates && s.mates.length) h += '<div class=note>' + s.mates.map(m => `<b>${esc(m.name)}</b> (${m.missed_last ? 'missed last game' : 'played last game'}, this week: ${esc(m.this_week)})`).join('<br>') + '</div>';
+      h += '<table class=mini><tr><th></th><th>Before (avg of ' + s.games_before + ')</th><th>Last game</th></tr>' + lab.map((l, i) => `<tr><td>${l}</td><td>${s.before[i]}</td><td><b>${s.after[i]}</b></td></tr>`).join('') + `<tr><td>Share of team carries + targets %</td><td>${s.opp_before}</td><td><b>${s.opp_after}</b></td></tr></table>`;
+      if (s.mates && s.mates.some(m => /Questionable|Playing/.test(m.this_week))) h += '<div class=note>Careful: the injured player may be back this week, which would shrink this role again.</div>';
+      h += '</div>';
+    }
+    h += '<div class=box><h3 style=color:#cfd6dd>Last games</h3><table class=mini><tr><th>Week</th><th>v</th><th>Snaps %</th><th>Carries</th><th>Targets</th><th>Red zone</th><th>Inside 5/10</th><th>TDs</th></tr>' +
+      (p.log || []).slice().reverse().map(l => `<tr><td>${l[0]}</td><td>${esc(l[1])}</td><td>${l[2]}</td><td>${l[3]}</td><td>${l[4]}</td><td>${l[5]}</td><td>${l[6]}</td><td>${l[7] ? '<b style=color:#3fb950>' + l[7] + '</b>' : 0}</td></tr>`).join('') + '</table>' +
+      `<div class=note>Season: ${p.season.td} TDs in ${p.season.g} games. Fair price uses ${esc(D.model.note)}</div></div>`;
+    return h;
+  }
+
+  // ---------- rows ----------
+  function rowHTML(x, open) {
+    const p = x.p, star = !!ST.stars[x.key], done = !!ST.done[x.key];
+    if (MOBILE) {
+      return `<div class="card ${x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-k="${esc(x.key)}">
+<div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><div><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div></div>
+<div class=pn data-open="${esc(x.key)}">${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${tags(x)}</div>
+<div class=pbx><div><span>Fair</span>${pr(1 / p.p)}</div><div><span>bet365</span>${pr(x.a)}</div><div><span>Value</span>${badge(x.edge)}</div></div>
+<div class=crow><div class=sub>Opened: ${move(x)}</div><div class=sub>1st TD ${x.f ? dec(x.f) : '-'}</div></div>
+${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margin-top:6px data-open="${esc(x.key)}">${glast(p)}</div>`}
+</div>`;
+    }
+    return `<tr class="row ${x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-open="${esc(x.key)}">
+<td><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button></td>
+<td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
+<td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${tags(x)}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
+<td>${pr(1 / p.p)}<div class=sub>${Math.round(p.p * 100)}%</div></td><td>${pr(x.a)}</td><td>${badge(x.edge)}</td><td>${move(x)}</td><td>${x.f ? pr(x.f) : '<span class=nd>-</span>'}</td>
+<td>${glast(p)}</td><td>${p.season.td}<span class=sub> in ${p.season.g}</span></td></tr>` + (open ? `<tr class=det><td colspan=10>${detail(x)}</td></tr>` : '');
+  }
+  const HEAD = '<tr><th></th><th></th><th>Player</th><th>Fair</th><th>bet365</th><th>Value</th><th>Opened &rarr; now</th><th>1st TD</th><th>Last 4 games (snaps, carries, targets, red zone)</th><th>Season TDs</th></tr>';
+  const listHTML = arr => MOBILE ? arr.map(x => rowHTML(x, OPEN === x.key)).join('') : `<table>${HEAD}${arr.map(x => rowHTML(x, OPEN === x.key)).join('')}</table>`;
+
+  // ---------- views ----------
+  function filters(extra) {
+    const gopt = D.games.map(g => `<option value="${esc(g.id)}" ${ST.game === g.id ? 'selected' : ''}>${esc(gameName(g))} ${ko(g.ko)}</option>`).join('');
+    return `<div class=flt ${MOBILE && !ST.fopen ? 'style=display:none' : ''}>
+<select data-f=game><option value=ALL>All games</option>${gopt}</select>
+<select data-f=pos>${['ALL', 'RB', 'WR', 'TE', 'QB'].map(v => `<option ${ST.pos === v ? 'selected' : ''} value=${v}>${v === 'ALL' ? 'All positions' : v}</option>`).join('')}</select>
+${extra ? `<label>Min value</label><select data-f=minEdge>${[[-9, 'Any'], [0, '0%'], [.1, '10%'], [.2, '20%'], [.3, '30%'], [.5, '50%']].map(([v, l]) => `<option value=${v} ${+ST.minEdge === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+<label>Min odds</label><select data-f=minOdds>${[[1, 'Any'], [3, '2/1+'], [5, '4/1+'], [8, '7/1+'], [11, '10/1+']].map(([v, l]) => `<option value=${v} ${+ST.minOdds === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+<input data-f=q placeholder="Search player" value="${esc(ST.q)}" size=14>
+<label><input type=checkbox data-f=hideDone ${ST.hideDone ? 'checked' : ''}> Hide done</label></div>`;
+  }
+
+  function viewValue() {
+    let arr = filt(Object.values(P)).filter(x => x.edge != null && x.edge >= +ST.minEdge);
+    arr.sort((a, b) => b.edge - a.edge);
+    const priced = Object.values(P).filter(x => x.a).length;
+    return filters(true) + `<div class=note>Every player bet365 prices, best value first. Value = how much bigger bet365's price is than the fair price. ${priced} players priced. Click a player for his numbers.</div>` + listHTML(arr) +
+      (arr.length ? '' : '<div class=note>Nothing matches these filters.</div>');
+  }
+  function viewSteps() {
+    let arr = filt(Object.values(P)).filter(x => x.step);
+    arr.sort((a, b) => (b.step === 'injury') - (a.step === 'injury') || (b.hot - a.hot) || ((b.edge ?? -9) - (a.edge ?? -9)));
+    const inj = arr.filter(x => x.step === 'injury'), role = arr.filter(x => x.step === 'role');
+    return filters(false) + `<div class=note><b>STEP-UP</b>: a starter at his position missed last game or is out, and this player's snaps or share of carries and targets jumped. <b>LONG PRICE</b>: bet365 still has him at 3/1 or bigger, or above fair. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
+      `<div class=gh>Injury step-ups (${inj.length})</div>` + listHTML(inj) + `<div class=gh>Bigger role, no injury (${role.length})</div>` + listHTML(role);
+  }
+  function viewGames() {
+    let h = filters(false);
+    for (const g of D.games) {
+      if (ST.game !== 'ALL' && ST.game !== g.id) continue;
+      const arr = filt(Object.values(P)).filter(x => x.p.g === g.id).sort((a, b) => b.p.p - a.p.p);
+      const tot = g.total, hp = tot != null ? (tot / 2 + g.spread / 2).toFixed(1) : '?', ap = tot != null ? (tot / 2 - g.spread / 2).toFixed(1) : '?';
+      h += `<div class=gh>${esc(gameName(g))} &middot; ${ko(g.ko)} <span class=sub>expected points: ${g.away} ${ap}, ${g.home} ${hp}${g.ev ? '' : ' &middot; no bet365 prices yet'}</span></div>` + listHTML(arr);
+    }
+    return h;
+  }
+  function settle(b) {
+    const r = D.results[b.id]; const w = r ? r[b.wk] : undefined;
+    if (w === undefined) return D.done_weeks && D.done_weeks.includes(b.wk) && r ? 'void' : 'pending';
+    return w < 0 ? 'void' : w > 0 ? 'won' : 'lost';
+  }
+  function viewBets(resultsOnly) {
+    const bets = Object.entries(ST.stars).map(([k, b]) => ({k, ...b, res: settle(b)})).sort((a, b) => new Date(b.ko) - new Date(a.ko));
+    const shown = resultsOnly ? bets.filter(b => b.res !== 'pending') : bets.filter(b => b.res === 'pending');
+    const st = bets.filter(b => b.res === 'won' || b.res === 'lost');
+    const pl = st.reduce((s, b) => s + (b.res === 'won' ? b.price - 1 : -1), 0);
+    const su = st.filter(b => b.step === 'injury'), spl = su.reduce((s, b) => s + (b.res === 'won' ? b.price - 1 : -1), 0);
+    let h = '';
+    if (resultsOnly) h += `<div class=sum><div>Settled bets<b>${st.length}</b></div><div>Winners<b>${st.filter(b => b.res === 'won').length}</b></div><div>Profit (1pt)<b class=${pl >= 0 ? 'won' : 'lost'}>${pl >= 0 ? '+' : ''}${pl.toFixed(2)}</b></div><div>ROI<b>${st.length ? Math.round(100 * pl / st.length) + '%' : '-'}</b></div><div>Step-ups only<b class=${spl >= 0 ? 'won' : 'lost'}>${su.length ? (spl >= 0 ? '+' : '') + spl.toFixed(2) + ' (' + su.length + ')' : '-'}</b></div></div>`;
+    else h += '<div class=note>Stars you\'ve saved for games not yet settled. The price saved is bet365\'s price when you starred it. Results settle the morning after each game, once the stats update.</div>';
+    if (!shown.length) return h + `<div class=note>${resultsOnly ? 'No settled bets yet.' : 'No saved bets. Tap the star next to a player to save him here.'}</div>`;
+    if (MOBILE) return h + shown.map(b => `<div class="card ${ST.done[b.k] ? 'done' : ''}"><div class=crow><div class=sub>${esc(b.game)} &middot; ${ko(b.ko)}</div><div><button class="star on" data-star="${esc(b.k)}">&#9733;</button><button class="tick ${ST.done[b.k] ? 'on' : ''}" data-done="${esc(b.k)}">&#10003;</button></div></div><div class=pn>${esc(b.name)} <span class=sub>${b.pos}</span>${b.step === 'injury' ? '<span class="tag su">STEP-UP</span>' : ''}</div><div class=pbx><div><span>Taken</span>${pr(b.price)}</div><div><span>Fair then</span>${pr(b.fair)}</div><div><span>Result</span><b class=${b.res}>${b.res.toUpperCase()}</b></div></div></div>`).join('');
+    return h + `<table><tr><th></th><th></th><th>Player</th><th>Game</th><th>Price</th><th>Fair then</th><th>Value then</th><th>Result</th><th>Profit</th></tr>` + shown.map(b => `<tr class="${ST.done[b.k] ? 'done' : ''}"><td><button class="star on" data-star="${esc(b.k)}">&#9733;</button></td><td><button class="tick ${ST.done[b.k] ? 'on' : ''}" data-done="${esc(b.k)}">&#10003;</button></td><td><span class=pn>${esc(b.name)}</span> <span class=sub>${b.pos} ${b.team}</span>${b.step === 'injury' ? '<span class="tag su">STEP-UP</span>' : ''}</td><td>${esc(b.game)}<div class=sub>${ko(b.ko)}</div></td><td>${pr(b.price)}</td><td>${pr(b.fair)}</td><td>${badge(b.price / b.fair - 1)}</td><td><b class=${b.res}>${b.res.toUpperCase()}</b></td><td>${b.res === 'won' ? '<b class=won>+' + (b.price - 1).toFixed(2) + '</b>' : b.res === 'lost' ? '<b class=lost>-1.00</b>' : ''}</td></tr>`).join('') + '</table>' +
+      (resultsOnly ? '<div class=note><button class=btn data-act=backup>Back up my bets</button> <button class=btn data-act=restore>Restore a backup</button></div>' : '');
+  }
+  function viewHelp() {
+    return `<ul class=help>
+<li><b>Fair</b> is the price the model thinks is right for him to score a touchdown at any time. It comes from his share of his team's carries, targets, red zone and goal line chances, his snaps and recent touchdowns, scaled by how many points bet365's game lines expect his team to score.</li>
+<li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
+<li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
+<li><b>STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
+<li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
+<li><b>Honest note:</b> in this season's test at kick-off prices, bet365 was slightly sharper than the model, and step-ups lost money. Big disagreements (+30% and up) made a profit on a small sample. Treat this as a checking tool until a few weeks of early prices are in.</li>
+<li>Stats run to week ${D.data_to_week} and update every 4 hours. Prices refresh every 15 minutes while the tool is open. Players void if they don't play.</li></ul>`;
+  }
+
+  function render() {
+    if (!D) return;
+    const y = root.scrollTop;
+    const tabs = [['value', 'Value'], ['steps', 'Step-ups'], ['games', 'Games'], ['bets', 'My bets'], ['results', 'Results'], ['help', 'Help']];
+    let body = ST.tab === 'value' ? viewValue() : ST.tab === 'steps' ? viewSteps() : ST.tab === 'games' ? viewGames() : ST.tab === 'bets' ? viewBets(false) : ST.tab === 'results' ? viewBets(true) : viewHelp();
+    root.innerHTML = `<div class=top><button class="btn x" data-act=close>Close</button><h1>NFL TD</h1><div class=meta>Week ${D.weeks.join('-')} &middot; stats to wk ${D.data_to_week} &middot; data ${ago(D.built_utc)} &middot; ${OERR ? '<span class=dn>odds error: ' + esc(OERR) + '</span>' : OAT ? 'bet365 ' + ago(OAT) : 'loading bet365...'}</div>
+<div class=tabs>${tabs.map(([k, l]) => `<div class="tab ${ST.tab === k ? 'on' : ''}" data-tab=${k}>${l}</div>`).join('')}</div>
+<div style=margin-top:8px><button class=btn data-act=odds>Refresh prices</button>${MOBILE && ['value', 'steps', 'games'].includes(ST.tab) ? ` <button class=btn data-act=fopen>${ST.fopen ? 'Filters &#9652;' : 'Filters &#9662;'}</button>` : ''}</div></div><div class=wrap>${body}</div>`;
+    root.scrollTop = y;
+  }
+
+  // ---------- events ----------
+  root.addEventListener('click', e => {
+    const t = e.target.closest('[data-tab],[data-star],[data-done],[data-act],[data-open]');
+    if (!t) return;
+    if (t.dataset.tab) { ST.tab = t.dataset.tab; OPEN = null; save(); render(); root.scrollTop = 0; return; }
+    if (t.dataset.star) {
+      e.stopPropagation(); const k = t.dataset.star;
+      if (ST.stars[k]) delete ST.stars[k];
+      else { const x = P[k]; if (!x || !x.a) { alert('No bet365 price for this player yet, so there is nothing to save.'); return; } ST.stars[k] = {id: x.p.id, name: x.p.n, pos: x.p.pos, team: x.p.t, game: gameName(x.g), ko: x.g.ko, wk: x.g.wk || D.week, price: x.a, fair: 1 / x.p.p, step: x.step, at: new Date().toISOString()}; }
+      save(); render(); return;
+    }
+    if (t.dataset.done) { e.stopPropagation(); const k = t.dataset.done; if (ST.done[k]) delete ST.done[k]; else ST.done[k] = 1; save(); render(); return; }
+    if (t.dataset.act === 'close') { root.remove(); st.remove(); clearInterval(timer); return; }
+    if (t.dataset.act === 'odds') { t.textContent = 'Loading...'; loadOdds(); return; }
+    if (t.dataset.act === 'fopen') { ST.fopen = !ST.fopen; save(); render(); return; }
+    if (t.dataset.act === 'backup') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({stars: ST.stars, done: ST.done})], {type: 'application/json'})); a.download = 'nfl-td-bets-backup.json'; a.click(); return; }
+    if (t.dataset.act === 'restore') { const i = document.createElement('input'); i.type = 'file'; i.onchange = async () => { try { const j = JSON.parse(await i.files[0].text()); Object.assign(ST.stars, j.stars || {}); Object.assign(ST.done, j.done || {}); save(); render(); } catch (err) { alert('That file could not be read.'); } }; i.click(); return; }
+    if (t.dataset.open) { OPEN = OPEN === t.dataset.open ? null : t.dataset.open; render(); return; }
+  });
+  root.addEventListener('change', e => {
+    const f = e.target.dataset.f; if (!f) return;
+    ST[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; save(); render();
+  });
+  root.addEventListener('input', e => {
+    if (e.target.dataset.f !== 'q') return;
+    ST.q = e.target.value; save(); clearTimeout(root._q);
+    root._q = setTimeout(() => { render(); const i = root.querySelector('[data-f=q]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 350);
+  });
+  const timer = setInterval(() => { if (document.getElementById('nfltd-root')) loadOdds(); }, 15 * 60000);
+
+  loadData().then(() => { compute(); render(); loadOdds(); }).catch(e => { root.innerHTML = `<div class=wrap><button class="btn x" data-act=close>Close</button><p>Couldn't load the NFL data: ${esc(e.message)}.</p><p>Check your internet connection and try again.</p></div>`; });
+})();
