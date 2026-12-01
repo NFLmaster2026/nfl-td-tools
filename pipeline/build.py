@@ -175,14 +175,15 @@ def rolling(t, hl=3.0, season_pen=0.35, miss_w=0.5):
     return t
 
 
-def prop_means(t, n_max=8, hl=4.0):
+def prop_means(t, n_max=6, hl=3.0):
     """For each row, the player's expected number in every prop market, from his prior played games
     (this season, topped up from last season if he has fewer than 4). Games that were clearly cut
-    short (under 35% of his usual number) are left out, since a bet needs him to play."""
+    short are left out (snaps under half his usual, or for quarterbacks pass attempts under half his
+    usual), since a bet needs him to play."""
     a = 0.5 ** (1 / hl)
     vals = {mk: sum(t[c] for c in parts).values for mk, parts in MARKETS.items()}
     out = {mk: np.full(len(t), np.nan) for mk in MARKETS}
-    pl = t.played.values; se = t.season.values
+    pl = t.played.values; se = t.season.values; snp = t.snp.values; att = t.att.values; isqb = (t.pos == 'QB').values
     for _, g in t.groupby('pid', sort=False):
         idx = g.index.values
         hist = []  # (season, row index) of played games so far
@@ -192,13 +193,13 @@ def prop_means(t, n_max=8, hl=4.0):
                 cur = [j for (ss, j) in hist if ss in (se[i], se[i] - 1)]
             cur = cur[-n_max:]
             if cur:
+                cur = np.array(cur)
+                vol = att[cur] if isqb[i] else snp[cur]
+                full = vol >= 0.5 * np.median(vol) if len(cur) >= 3 else np.ones(len(cur), bool)
+                cur = cur[full]
+                w = a ** np.arange(len(cur))[::-1]
                 for mk in MARKETS:
                     v = vals[mk][cur]
-                    w = a ** np.arange(len(v))[::-1]
-                    if len(v) >= 4:
-                        med = np.median(v)
-                        keep = v >= 0.35 * med if med > 0 else np.ones(len(v), bool)
-                        v, w = v[keep], w[keep]
                     out[mk][i] = (v * w).sum() / w.sum() if len(v) else np.nan
             if pl[i]:
                 hist.append((se[i], i))
