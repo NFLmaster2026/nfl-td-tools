@@ -60,8 +60,8 @@
 #nfltd-root .so{background:#ffcc33;color:#1a1300;border:1px solid #ffcc33;font-size:11.5px}
 #nfltd-root .wt{background:#10304a;color:#8fd0ff;border:1px solid #2b6da0}
 #nfltd-root .ok{background:#0f3a22;color:#7ee2a8;border:1px solid #198754}
-#nfltd-root tr.so td{background:#2e2608}
-#nfltd-root .card.so{border-color:#ffcc33;background:#221c06}
+#nfltd-root tr.sorow td{background:#2e2608}
+#nfltd-root .card.socard{border-color:#ffcc33;background:#221c06}
 #nfltd-root .star,#nfltd-root .tick{font-size:18px;cursor:pointer;user-select:none;color:#55606b;background:none;border:0;padding:0 2px}
 #nfltd-root .star.on{color:#ffcc33}
 #nfltd-root .tick.on{color:#3fb950}
@@ -166,7 +166,7 @@
       const stillOut = step === 'injury' && mates.length && mates.every(m => /Out|Injured reserve|Doubtful/.test(m.this_week));
       const mayReturn = step === 'injury' && mates.some(m => /Questionable|Playing|practice/i.test(m.this_week));
       const hot = (proj && edge != null && edge > 0) || step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
-      P[key] = {p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      P[key] = {p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd && !p.ml, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
       for (const mk of Object.keys(D.markets)) {
         const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
         const mean = p.m ? p.m[mk] : null;
@@ -245,7 +245,7 @@
   function rowHTML(x, open) {
     const p = x.p, star = !!ST.stars[x.key], done = !!ST.done[x.key];
     if (MOBILE) {
-      return `<div class="card ${x.standout ? 'so' : x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-k="${esc(x.key)}">
+      return `<div class="card ${x.standout ? 'socard' : x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-k="${esc(x.key)}">
 <div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><div><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div></div>
 <div class=pn data-open="${esc(x.key)}">${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${tags(x)}</div>
 <div class=pbx><div><span>Fair</span>${pr(1 / x.pp)}</div><div><span>bet365</span>${pr(x.a)}</div><div><span>Value</span>${badge(x.edge)}</div></div>
@@ -253,7 +253,7 @@
 ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margin-top:6px data-open="${esc(x.key)}">${glast(p)}</div>`}
 </div>`;
     }
-    return `<tr class="row ${x.standout ? 'so' : x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-open="${esc(x.key)}">
+    return `<tr class="row ${x.standout ? 'sorow' : x.hot ? 'hot' : ''} ${done ? 'done' : ''}" data-open="${esc(x.key)}">
 <td><button class="star ${star ? 'on' : ''}" data-star="${esc(x.key)}">&#9733;</button></td>
 <td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
 <td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${tags(x)}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
@@ -396,7 +396,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
 <li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, how the line has moved since it opened, the player's recent average and his last games against the line. Save a bet with the Over or Under star button. There are no fair prices on props, because a stats model tested on this season's bet365 prop lines was clearly worse than bet365.</li>
-<li><b>&#9733; STAND-OUT</b>: a starter who played last week is ruled out or doubtful, and his backup's adjusted fair price beats bet365 by 10% or more (and his role isn't shrinking). Tested on this season's games at bet365's kick-off prices, bets like this made <b>+14% over 155 bets</b>, with 23 winners. That's promising rather than proven, and nearly all the profit came from prices of 7/1 or bigger. Early prices, before bet365 reacts to the injury report, should be at least as good.</li>
+<li><b>&#9733; STAND-OUT</b>: a starter who played last week is ruled out or doubtful, and his backup's adjusted fair price beats bet365 by 10% or more (and he played last week, with his role not shrinking). Tested on this season's games at bet365's kick-off prices, bets like this made <b>+14% over 155 bets</b>, with 23 winners. That's promising rather than proven, and nearly all the profit came from prices of 7/1 or bigger. Early prices, before bet365 reacts to the injury report, should be at least as good.</li>
 <li><b>WATCH</b>: the starter is questionable or missing practice. The tag shows the backup's fair price if he sits, so you can move as soon as he's ruled out. <b>STARTER STILL OUT</b> and <b>STARTER MAY RETURN</b> show this week's status of the starter a step-up player replaced.</li>
 <li><b>STEP-UP</b>, <b>PROJECTED STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
 <li><b>ROLE DOWN</b>: his snaps or touches have dropped over the last two games, so past touchdowns may flatter him. <b>NEW TEAM</b>: he's changed team this season, so his early numbers were for another side. <b>SMALL SAMPLE</b>: fewer than 6 games this season.</li>
