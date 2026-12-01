@@ -65,9 +65,9 @@
 #nfltd-root .dn{color:#ff9aa2}
 #nfltd-root .gl{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#b8c2cc;white-space:nowrap}
 #nfltd-root .det td{background:#0f1419;padding:10px 12px}
-#nfltd-root .box{background:#141b22;border:1px solid #263039;border-radius:8px;padding:10px 12px;margin:6px 0}
+#nfltd-root .box{background:#141b22;border:1px solid #263039;border-radius:8px;padding:10px 12px;margin:6px 0;overflow-x:auto}
 #nfltd-root .box h3{margin:0 0 6px;font-size:13px;color:#ffd27a}
-#nfltd-root .mini th,#nfltd-root .mini td{position:static;padding:3px 7px;font-size:12px;border-bottom:1px solid #1d252d;text-align:right}
+#nfltd-root .mini th,#nfltd-root .mini td{position:static;padding:3px 7px;font-size:12px;border-bottom:1px solid #1d252d;text-align:right;white-space:nowrap}
 #nfltd-root .mini th:first-child,#nfltd-root .mini td:first-child{text-align:left}
 #nfltd-root .note{color:#9aa6b2;font-size:12px;margin:8px 0}
 #nfltd-root .sum{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 12px}
