@@ -137,8 +137,9 @@
       const key = p.g + '|' + p.id;
       const edge = a ? p.p * a - 1 : null;
       const step = p.step && p.step.kind === 'injury' ? 'injury' : p.step ? 'role' : null;
+      const fresh = step === 'injury' && p.step.games_after <= 1;
       const hot = step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
-      P[key] = {p, g, a, f, edge, key, step, hot, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      P[key] = {p, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
     }
   }
 
@@ -146,9 +147,10 @@
   const badge = e => e == null ? '<span class=nd>no price</span>' : `<span class="vb ${e >= .3 ? 'v3' : e >= .1 ? 'v2' : e >= 0 ? 'v1' : 'v0'}">${e >= 0 ? '+' : ''}${Math.round(e * 100)}%</span>`;
   const tags = x => {
     const p = x.p; let s = '';
-    if (x.step === 'injury') s += '<span class="tag su">STEP-UP</span>';
+    if (x.step === 'injury') s += x.fresh ? '<span class="tag su">NEW STEP-UP</span>' : '<span class="tag su">STEP-UP</span>';
     else if (x.step === 'role') s += '<span class="tag ru">ROLE UP</span>';
     if (x.hot) s += '<span class="tag lg">LONG PRICE</span>';
+    if (p.season && p.season.g < 3) s += '<span class="tag ru">SMALL SAMPLE</span>';
     if (p.inj) s += `<span class="tag ij">${esc(p.inj)}${p.injw ? ' (' + esc(p.injw) + ')' : ''}</span>`;
     else if (p.ml) s += '<span class="tag ij">Missed last game</span>';
     return s;
@@ -170,10 +172,11 @@
     let h = '';
     if (s) {
       const lab = ['Snaps %', 'Carries', 'Targets', 'Red zone touches'];
-      h += `<div class=box><h3>${s.kind === 'injury' ? 'Injury step-up' : 'Bigger role'} in week ${s.last_week}</h3>`;
-      if (s.mates && s.mates.length) h += '<div class=note>' + s.mates.map(m => `<b>${esc(m.name)}</b> (${m.missed_last ? 'missed last game' : 'played last game'}, this week: ${esc(m.this_week)})`).join('<br>') + '</div>';
-      h += '<table class=mini><tr><th></th><th>Before (avg of ' + s.games_before + ')</th><th>Last game</th></tr>' + lab.map((l, i) => `<tr><td>${l}</td><td>${s.before[i]}</td><td><b>${s.after[i]}</b></td></tr>`).join('') + `<tr><td>Share of team carries + targets %</td><td>${s.opp_before}</td><td><b>${s.opp_after}</b></td></tr></table>`;
-      if (s.mates && s.mates.some(m => /Questionable|Playing/.test(m.this_week))) h += '<div class=note>Careful: the injured player may be back this week, which would shrink this role again.</div>';
+      const inj = s.kind === 'injury' && s.since;
+      h += `<div class=box><h3>${inj ? 'Injury step-up since week ' + s.since + ' (' + s.games_after + (s.games_after === 1 ? ' game' : ' games') + ')' : 'Bigger role in week ' + s.last_week}</h3>`;
+      if (s.mates && s.mates.length) h += '<div class=note>' + s.mates.map(m => `<b>${esc(m.name)}</b>: ${m.missed_last ? 'missed last game' : 'played last game'}. Status: ${esc(m.this_week)}`).join('<br>') + '</div>';
+      h += `<table class=mini><tr><th></th><th>Before (avg of ${s.games_before})</th><th>${inj ? 'Since week ' + s.since + ' (avg)' : 'Last game'}</th></tr>` + lab.map((l, i) => `<tr><td>${l}</td><td>${s.before[i]}</td><td><b>${s.after[i]}</b></td></tr>`).join('') + `<tr><td>Share of team carries and targets %</td><td>${s.opp_before}</td><td><b>${s.opp_after}</b></td></tr></table>`;
+      if (s.mates && s.mates.some(m => /Questionable|Playing|Inactive last game/.test(m.this_week))) h += '<div class=note>Careful: the injured player may be back this week, which would shrink this role again. Check the injury report before betting.</div>';
       h += '</div>';
     }
     h += '<div class=box><h3 style=color:#cfd6dd>Last games</h3><table class=mini><tr><th>Week</th><th>v</th><th>Snaps %</th><th>Carries</th><th>Targets</th><th>Red zone</th><th>Inside 5/10</th><th>TDs</th></tr>' +
@@ -226,9 +229,9 @@ ${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checke
   }
   function viewSteps() {
     let arr = filt(Object.values(P)).filter(x => x.step);
-    arr.sort((a, b) => (b.step === 'injury') - (a.step === 'injury') || (b.hot - a.hot) || ((b.edge ?? -9) - (a.edge ?? -9)));
+    arr.sort((a, b) => (b.step === 'injury') - (a.step === 'injury') || (b.fresh - a.fresh) || (b.hot - a.hot) || ((b.edge ?? -9) - (a.edge ?? -9)));
     const inj = arr.filter(x => x.step === 'injury'), role = arr.filter(x => x.step === 'role');
-    return filters(false) + `<div class=note><b>STEP-UP</b>: a starter at his position missed last game or is out, and this player's snaps or share of carries and targets jumped. <b>LONG PRICE</b>: bet365 still has him at 3/1 or bigger, or above fair. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
+    return filters(false) + `<div class=note><b>NEW STEP-UP</b>: a starter at his position went out last week and this player's snaps or share of carries and targets jumped straight away. This is the angle to watch. <b>STEP-UP</b>: the same, but it started earlier, so bet365 has had time to adjust. <b>LONG PRICE</b>: bet365 still has him at 3/1 or bigger, or above fair. <b>ROLE UP</b>: his role grew without an injury. In this season's test, step-ups were <b>not</b> value at kick-off prices, so watch the Opened &rarr; now column to see if early prices shorten.</div>` +
       `<div class=gh>Injury step-ups (${inj.length})</div>` + listHTML(inj) + `<div class=gh>Bigger role, no injury (${role.length})</div>` + listHTML(role);
   }
   function viewGames() {

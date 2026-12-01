@@ -265,7 +265,8 @@ def main():
     logs = {}
     for pid, g in cs[cs.played == 1].groupby('pid'):
         logs[pid] = [[int(r.week), r.opp, int(round(r.snp * 100)), int(r.car), int(r.tgt), int(r.rzcar + r.rztgt), int(r.glcar + r.i10tgt), int(r.td),
-                      int(round(r.s_car * 100)), int(round(r.s_tgt * 100))] for r in g.sort_values('week').itertuples()]
+                      int(round(r.s_car * 100)), int(round(r.s_tgt * 100)),
+                      int(round(100 * (r.car + r.tgt) / max(1, (r.T_car or 0) + (r.T_tgt or 0))))] for r in g.sort_values('week').itertuples()]
 
     # ---------------- injury step-ups
     def per_game(rows):
@@ -287,12 +288,12 @@ def main():
             continue  # he didn't play his team's last game
         b = per_game(before); a = per_game([last])
         jump_snaps = a[0] - b[0] >= 20
-        opp_b = np.mean([x[8] + x[9] for x in before]); opp_a = last[8] + last[9]
-        jump_opp = opp_a - opp_b >= 8
+        opp_b = np.mean([x[10] for x in before]); opp_a = last[10]
+        jump_opp = opp_a - opp_b >= 6
         if not ((jump_snaps or jump_opp) and a[0] >= 40):
             continue
         # teammates at the same position who were starters and missed the last game or are out this week
-        mates = []; seen_mates = set()
+        mates = []; seen_mates = set(); mate_ids = []
         for q in up[(up.team == p.team) & (up.pos == p.pos) & (up.pid != p.pid)].pid.tolist() + \
                  [x for x in cs[(cs.team == p.team) & (cs.pos == p.pos) & (cs.pid != p.pid)].pid.unique() if x not in set(up.pid)]:
             QL = logs.get(q, [])
@@ -303,12 +304,25 @@ def main():
             st = INJ.get((q, game_week[p.game_id]), (None, None))[0]
             rst = status.get(q)
             if (missed or st in ('Out', 'Doubtful') or rst in ('RES', 'INA')) and q not in seen_mates:
-                seen_mates.add(q)
+                seen_mates.add(q); mate_ids.append(q)
                 nm = cs[cs.pid == q].name.iloc[-1]
                 mates.append({'name': nm, 'missed_last': bool(missed), 'this_week': st or {'RES': 'Injured reserve', 'INA': 'Inactive last game'}.get(rst) or ('No report yet' if missed else 'Playing')})
         kind = 'injury' if mates else 'role'
-        steps[p.pid] = {'kind': kind, 'last_week': int(last[0]), 'before': b, 'after': a, 'games_before': len(before), 'mates': mates,
-                        'opp_before': round(float(opp_b)), 'opp_after': int(opp_a)}
+        start = last[0]
+        if mates:
+            # first week of the current absence streak of the first missing starter
+            tw = [w for w in team_games.get(p.team, []) if w <= last[0]]
+            for q in mate_ids:
+                QW = {x[0] for x in logs.get(q, [])}
+                k = len(tw) - 1
+                while k >= 0 and tw[k] not in QW: k -= 1
+                if k + 1 < len(tw): start = min(start, tw[k + 1]) if start != last[0] else tw[k + 1]
+            pre = [x for x in L if x[0] < start]; post = [x for x in L if x[0] >= start]
+            if len(pre) >= 2 and post:
+                before, b, a = pre, per_game(pre), per_game(post)
+                opp_b = np.mean([x[10] for x in pre]); opp_a = np.mean([x[10] for x in post])
+        steps[p.pid] = {'kind': kind, 'last_week': int(last[0]), 'since': int(start), 'games_after': int(sum(1 for x in L if x[0] >= start)), 'before': b, 'after': a, 'games_before': len(before), 'mates': mates,
+                        'opp_before': round(float(opp_b)), 'opp_after': round(float(opp_a))}
 
     # ---------------- bet365 names, event ids and opening prices from the recorder
     ev_by_game = {}; opening = {}
