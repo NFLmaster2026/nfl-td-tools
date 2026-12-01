@@ -1,0 +1,361 @@
+"""Build data/nfl/week.json for the NFL touchdown bookmark.
+
+Downloads nflverse data (play-by-play, snap counts, weekly rosters, injuries,
+schedules), fits the anytime-touchdown model on every completed game from the
+last three seasons, prices every player for the coming week, finds injury
+step-ups, matches players to bet365 names using the price recorder's file, and
+writes one compact JSON file the bookmark reads.
+"""
+import os, sys, json, re, unicodedata, urllib.request
+from datetime import datetime, timezone, timedelta
+import numpy as np, pandas as pd
+from scipy.optimize import minimize
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.environ.get('NFL_DATA_DIR', '/tmp/nflverse')
+REL = 'https://github.com/nflverse/nflverse-data/releases/download/'
+GAMES_URL = 'https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv'
+POS = ['RB', 'WR', 'TE', 'QB']
+SH = ['s_car', 's_rzcar', 's_glcar', 's_tgt', 's_rztgt', 's_i10tgt']
+FEAT = ['p_s_glcar', 'p_s_rzcar', 'p_s_car', 'p_s_rztgt', 'p_s_i10tgt', 'p_s_tgt', 'l_s_rzcar', 'l_s_tgt', 'l_snp', 'p_td']
+TEAMS = {'ARI': 'Arizona Cardinals', 'ATL': 'Atlanta Falcons', 'BAL': 'Baltimore Ravens', 'BUF': 'Buffalo Bills',
+         'CAR': 'Carolina Panthers', 'CHI': 'Chicago Bears', 'CIN': 'Cincinnati Bengals', 'CLE': 'Cleveland Browns',
+         'DAL': 'Dallas Cowboys', 'DEN': 'Denver Broncos', 'DET': 'Detroit Lions', 'GB': 'Green Bay Packers',
+         'HOU': 'Houston Texans', 'IND': 'Indianapolis Colts', 'JAX': 'Jacksonville Jaguars', 'KC': 'Kansas City Chiefs',
+         'LA': 'Los Angeles Rams', 'LAC': 'Los Angeles Chargers', 'LV': 'Las Vegas Raiders', 'MIA': 'Miami Dolphins',
+         'MIN': 'Minnesota Vikings', 'NE': 'New England Patriots', 'NO': 'New Orleans Saints', 'NYG': 'New York Giants',
+         'NYJ': 'New York Jets', 'PHI': 'Philadelphia Eagles', 'PIT': 'Pittsburgh Steelers', 'SEA': 'Seattle Seahawks',
+         'SF': 'San Francisco 49ers', 'TB': 'Tampa Bay Buccaneers', 'TEN': 'Tennessee Titans', 'WAS': 'Washington Commanders'}
+
+
+# ---------------------------------------------------------------- downloads
+def fetch(url, name, fresh=True):
+    os.makedirs(DATA, exist_ok=True)
+    p = os.path.join(DATA, name)
+    if fresh or not os.path.exists(p):
+        if not os.environ.get('NFL_OFFLINE'):
+            req = urllib.request.Request(url, headers={'User-Agent': 'nfl-td-tools'})
+            with urllib.request.urlopen(req, timeout=300) as r, open(p + '.part', 'wb') as f:
+                f.write(r.read())
+            os.replace(p + '.part', p)
+    return p
+
+
+def files(season):
+    out = {'games': fetch(GAMES_URL, 'games.csv')}
+    for y in (season - 2, season - 1, season):
+        cur = y == season  # past seasons don't change, so only refresh the current one
+        out[('pbp', y)] = fetch(f'{REL}pbp/play_by_play_{y}.csv.gz', f'play_by_play_{y}.csv.gz', cur)
+        out[('snaps', y)] = fetch(f'{REL}snap_counts/snap_counts_{y}.csv', f'snap_counts_{y}.csv', cur)
+        out[('roster', y)] = fetch(f'{REL}weekly_rosters/roster_weekly_{y}.csv', f'roster_weekly_{y}.csv', cur)
+    out['injuries'] = fetch(f'{REL}injuries/injuries_{season}.csv', f'injuries_{season}.csv')
+    return out
+
+
+# ---------------------------------------------------------------- per-game tables
+def season_table(y, F):
+    cols = ['game_id', 'season_type', 'week', 'home_team', 'away_team', 'posteam', 'yardline_100', 'play_type',
+            'rush_attempt', 'pass_attempt', 'two_point_attempt', 'touchdown', 'pass_touchdown', 'rush_touchdown',
+            'td_team', 'td_player_id', 'rusher_player_id', 'receiver_player_id', 'spread_line', 'total_line']
+    p = pd.read_csv(F[('pbp', y)], usecols=cols, low_memory=False)
+    p = p[p.season_type.isin(['REG', 'POST'])]
+    games = p.groupby('game_id').agg(week=('week', 'first'), home=('home_team', 'first'), away=('away_team', 'first'),
+                                     spread=('spread_line', 'first'), total=('total_line', 'first')).reset_index()
+    pl = p[(p.two_point_attempt != 1) & p.play_type.isin(['run', 'pass'])].copy()
+    pl['rz'] = pl.yardline_100 <= 20; pl['gl'] = pl.yardline_100 <= 5; pl['i10'] = pl.yardline_100 <= 10
+    ru = pl[pl.rush_attempt == 1]; pa = pl[(pl.pass_attempt == 1) & pl.receiver_player_id.notna()]
+    k = ['game_id', 'posteam']
+    tg = pd.DataFrame({'car': ru.groupby(k).size(), 'rzcar': ru[ru.rz].groupby(k).size(), 'glcar': ru[ru.gl].groupby(k).size(),
+                       'tgt': pa.groupby(k).size(), 'rztgt': pa[pa.rz].groupby(k).size(), 'i10tgt': pa[pa.i10].groupby(k).size()}).fillna(0)
+    tg = tg.reset_index().rename(columns={'posteam': 'team'})
+
+    def cnt(df, key, name):
+        return df.groupby(['game_id', 'posteam', key]).size().rename(name).rename_axis(['game_id', 'team', 'pid'])
+    pg = pd.concat([cnt(ru, 'rusher_player_id', 'car'), cnt(ru[ru.rz], 'rusher_player_id', 'rzcar'),
+                    cnt(ru[ru.gl], 'rusher_player_id', 'glcar'), cnt(pa, 'receiver_player_id', 'tgt'),
+                    cnt(pa[pa.rz], 'receiver_player_id', 'rztgt'), cnt(pa[pa.i10], 'receiver_player_id', 'i10tgt')], axis=1).fillna(0).reset_index()
+    tds = p[(p.touchdown == 1) & p.td_player_id.notna()].groupby(['game_id', 'td_player_id']).size().rename('td').reset_index()
+    pg = pg.merge(tds.rename(columns={'td_player_id': 'pid'}), on=['game_id', 'pid'], how='outer')
+    for c in ['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td']:
+        pg[c] = pg[c].fillna(0)
+    pg = pg.merge(games[['game_id', 'week']], on='game_id')
+    r = pd.read_csv(F[('roster', y)], low_memory=False, usecols=['team', 'position', 'full_name', 'gsis_id', 'pfr_id', 'week', 'status'])
+    rw = r[['gsis_id', 'week', 'team']].drop_duplicates(['gsis_id', 'week'])
+    pg = pg.merge(rw.rename(columns={'gsis_id': 'pid', 'team': 'rteam'}), on=['pid', 'week'], how='left')
+    pg['team'] = pg.team.fillna(pg.rteam)
+    pg = pg.dropna(subset=['team']).groupby(['game_id', 'team', 'pid'], as_index=False)[['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td']].sum()
+    s = pd.read_csv(F[('snaps', y)])
+    s = s[s.offense_snaps > 0][['game_id', 'pfr_player_id', 'player', 'position', 'team', 'offense_snaps', 'offense_pct']]
+    pfr2g = r.dropna(subset=['pfr_id']).drop_duplicates('pfr_id').set_index('pfr_id').gsis_id
+    s['pid'] = s.pfr_player_id.map(pfr2g)
+    s = s.dropna(subset=['pid'])
+    t = s[['game_id', 'team', 'pid', 'offense_snaps', 'offense_pct', 'player', 'position']].merge(pg, on=['game_id', 'team', 'pid'], how='outer')
+    for c in ['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td', 'offense_snaps', 'offense_pct']:
+        t[c] = t[c].fillna(0)
+    t = t.merge(games, on='game_id', how='left')
+    t['opp'] = np.where(t.team == t.home, t.away, t.home)
+    t['is_home'] = (t.team == t.home).astype(int)
+    last = r.drop_duplicates('gsis_id', keep='last').set_index('gsis_id')
+    t['pos'] = t.pid.map(last.position).fillna(t.position)
+    t['name'] = t.pid.map(last.full_name).fillna(t.player)
+    t = t.merge(tg.add_prefix('T_').rename(columns={'T_game_id': 'game_id', 'T_team': 'team'}), on=['game_id', 'team'], how='left')
+    t['season'] = y
+    return t.drop(columns=['player', 'position'])
+
+
+def prepare(t):
+    t = t[t.pos.isin(POS + ['FB'])].copy()
+    t.loc[t.pos == 'FB', 'pos'] = 'RB'
+    for a, b in [('s_car', 'car'), ('s_rzcar', 'rzcar'), ('s_glcar', 'glcar'), ('s_tgt', 'tgt'), ('s_rztgt', 'rztgt'), ('s_i10tgt', 'i10tgt')]:
+        den = t['T_' + b]
+        t[a] = np.where(den > 0, t[b] / den.replace(0, np.nan), 0)
+        t[a] = t[a].fillna(0)
+    t['snp'] = t.offense_pct
+    t['ipts'] = np.where(t.is_home == 1, t.total / 2 + t.spread / 2, t.total / 2 - t.spread / 2)
+    t['played'] = (t.offense_snaps > 0).astype(int)
+    t['key'] = t.season * 100 + t.week
+    return t.sort_values(['pid', 'key']).reset_index(drop=True)
+
+
+def rolling(t, hl=3.0, season_pen=0.35):
+    cols = SH + ['snp', 'td']
+    out = {f'{p}_{c}': np.full(len(t), np.nan) for p in ('p', 'l') for c in cols}
+    out['n_prev'] = np.zeros(len(t))
+    a = 0.5 ** (1 / hl)
+    for _, g in t.groupby('pid', sort=False):
+        idx = g.index.values; X = g[cols].values; pl = g.played.values; se = g.season.values
+        acc = np.zeros(len(cols)); w = 0.0; n = 0; last = None; prev = None
+        for j, i in enumerate(idx):
+            if prev is not None and se[j] != prev:
+                acc *= season_pen; w *= season_pen; last = None; n = 0
+            if w > 0:
+                for k, c in enumerate(cols): out[f'p_{c}'][i] = acc[k] / w
+                out['n_prev'][i] = n
+            if last is not None:
+                for k, c in enumerate(cols): out[f'l_{c}'][i] = last[k]
+            if pl[j]:
+                acc = acc * a + X[j]; w = w * a + 1; n += 1; last = X[j]
+            prev = se[j]
+    for k, v in out.items():
+        t[k] = v
+    return t
+
+
+def design(t):
+    X = t[FEAT].fillna(0).values
+    P = np.stack([(t.pos == p).values.astype(float) for p in POS], 1)
+    return X, P
+
+
+def lam(th, X, P, ipts):
+    nf = X.shape[1]
+    return np.exp(th[nf + 4]) * ipts * (X @ np.exp(th[:nf]) + P @ np.exp(th[nf:nf + 4]))
+
+
+def fit(d):
+    X, P = design(d); y = (d.td.values > 0).astype(float); ip = d.ipts.values
+    def nll(th):
+        p = 1 - np.exp(-np.clip(lam(th, X, P, ip), 1e-6, None))
+        return -(y * np.log(p) + (1 - y) * np.log(1 - p + 1e-12)).sum()
+    th0 = np.concatenate([np.full(X.shape[1], -2.0), np.full(4, -4.0), [np.log(0.12)]])
+    return minimize(nll, th0, method='L-BFGS-B', options={'maxiter': 3000}).x
+
+
+# ---------------------------------------------------------------- names
+def nn(s):
+    s = unicodedata.normalize('NFD', str(s)).encode('ascii', 'ignore').decode().lower()
+    s = re.sub(r"[.'\-]", ' ', s); s = re.sub(r'\b(jr|sr|ii|iii|iv|v)\b', '', s)
+    return re.sub(r'\s+', '', s)
+
+
+def loose(s):
+    s = unicodedata.normalize('NFD', str(s)).encode('ascii', 'ignore').decode().lower()
+    s = re.sub(r"[.'\-]", ' ', s); s = re.sub(r'\b(jr|sr|ii|iii|iv|v)\b', '', s)
+    w = s.split()
+    return (w[0][:1] + w[-1]) if len(w) >= 2 else s.replace(' ', '')
+
+
+def r1(x, n=3):
+    return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), n)
+
+
+# ---------------------------------------------------------------- main build
+def main():
+    now = datetime.now(timezone.utc)
+    S = int(os.environ.get('NFL_SEASON') or (now.year if now.month >= 3 else now.year - 1))
+    F = files(S)
+    games = pd.read_csv(F['games'])
+    gs = games[(games.season == S)]
+    from zoneinfo import ZoneInfo
+    ET = ZoneInfo('America/New_York')
+    gs = gs.copy()
+    gs['ko_utc'] = [datetime.strptime(f'{d} {t}', '%Y-%m-%d %H:%M').replace(tzinfo=ET).astimezone(timezone.utc) for d, t in zip(gs.gameday, gs.gametime.fillna('13:00'))]
+    # every game not yet finished that kicks off between 4 hours ago and 8 days ahead
+    todo = gs[gs.home_score.isna() & (gs.ko_utc > now - timedelta(hours=4)) & (gs.ko_utc < now + timedelta(days=8))]
+    if todo.empty:
+        todo = gs[gs.home_score.isna()]
+        if todo.empty:
+            print('No games left this season'); return
+        todo = gs[gs.week == todo.week.min()]
+    weeks = sorted(int(w) for w in todo.week.unique())
+    wk = weeks[-1]
+    # keep games of those weeks that have already been played too, so results show
+    week_games = todo.copy()
+
+    tables = [season_table(y, F) for y in (S - 2, S - 1, S)]
+    t = prepare(pd.concat(tables, ignore_index=True))
+
+    # who is on each team now: latest weekly roster, active players
+    r = pd.read_csv(F[('roster', S)], low_memory=False)
+    lw = r.week.max()
+    rnow = r[(r.week == lw)].drop_duplicates('gsis_id')
+    status = rnow.set_index('gsis_id').status.to_dict()
+    teamnow = rnow.set_index('gsis_id').team.to_dict()
+    inj = pd.read_csv(F['injuries'])
+    inj = inj[inj.season_type.isin(['REG', 'POST'])] if 'season_type' in inj else inj
+    INJ = {(r.gsis_id, int(r.week)): (r.report_status if isinstance(r.report_status, str) else None,
+                                      r.report_primary_injury if isinstance(r.report_primary_injury, str) else None)
+           for r in inj.itertuples()}
+    game_week = dict(zip(week_games.game_id, week_games.week.astype(int)))
+
+    # synthetic rows for this week's games
+    cur = t[(t.season == S) & (t.played == 1)]
+    gp = cur.groupby('pid').agg(n=('played', 'size'), pos=('pos', 'last'), name=('name', 'last'), lteam=('team', 'last')).reset_index()
+    gp['team'] = gp.pid.map(teamnow).fillna(gp.lteam)
+    syn = []
+    for g in week_games.itertuples():
+        for side, team, opp in (('home', g.home_team, g.away_team), ('away', g.away_team, g.home_team)):
+            ip = g.total_line / 2 + (g.spread_line / 2 if side == 'home' else -g.spread_line / 2)
+            for p in gp[gp.team == team].itertuples():
+                if status.get(p.pid, 'ACT') not in ('ACT', 'INA'):
+                    continue
+                syn.append({'pid': p.pid, 'season': S, 'week': int(g.week), 'game_id': g.game_id, 'team': team, 'opp': opp,
+                            'is_home': int(side == 'home'), 'pos': p.pos, 'name': p.name, 'ipts': ip, 'played': 0, 'td': 0,
+                            'key': S * 100 + int(g.week), 'syn': 1, **{c: 0 for c in SH + ['snp']}})
+    t['syn'] = 0
+    t = pd.concat([t, pd.DataFrame(syn)], ignore_index=True).sort_values(['pid', 'key', 'syn']).reset_index(drop=True)
+    t = rolling(t)
+    hist = t[(t.syn == 0) & (t.played == 1) & (t.n_prev >= 2) & t.ipts.notna()]
+    th = fit(hist)
+    up = t[(t.syn == 1) & (t.n_prev >= 1)].copy()
+    X, P = design(up)
+    up['p'] = 1 - np.exp(-lam(th, X, P, up.ipts.values))
+
+    # quick self-check on this season (in-sample, just to log)
+    Xh, Ph = design(hist[hist.season == S]); ph = 1 - np.exp(-lam(th, Xh, Ph, hist[hist.season == S].ipts.values))
+    print(f'season {S} week {wk}: fit on {len(hist)} player-games; this season predicted {ph.mean():.3f} vs actual {(hist[hist.season == S].td > 0).mean():.3f}')
+
+    # ---------------- game logs (this season) for display and step-ups
+    cs = t[(t.season == S) & (t.syn == 0)]
+    team_games = cs.groupby('team').week.apply(lambda s: sorted(set(s))).to_dict()
+    logs = {}
+    for pid, g in cs[cs.played == 1].groupby('pid'):
+        logs[pid] = [[int(r.week), r.opp, int(round(r.snp * 100)), int(r.car), int(r.tgt), int(r.rzcar + r.rztgt), int(r.glcar + r.i10tgt), int(r.td),
+                      int(round(r.s_car * 100)), int(round(r.s_tgt * 100))] for r in g.sort_values('week').itertuples()]
+
+    # ---------------- injury step-ups
+    def per_game(rows):
+        if not rows: return None
+        a = np.array([[x[2], x[3], x[4], x[5]] for x in rows], float)
+        return [round(v, 1) for v in a.mean(0)]
+    starters = {}
+    for pid, g in cs[cs.played == 1].groupby('pid'):
+        starters[pid] = g
+    steps = {}
+    for p in up.itertuples():
+        L = logs.get(p.pid, [])
+        if len(L) < 3:
+            continue
+        last = L[-1]; before = L[:-1]
+        tg_weeks = team_games.get(p.team, [])
+        last_team_week = max(tg_weeks) if tg_weeks else None
+        if last[0] != last_team_week:
+            continue  # he didn't play his team's last game
+        b = per_game(before); a = per_game([last])
+        jump_snaps = a[0] - b[0] >= 20
+        opp_b = np.mean([x[8] + x[9] for x in before]); opp_a = last[8] + last[9]
+        jump_opp = opp_a - opp_b >= 8
+        if not ((jump_snaps or jump_opp) and a[0] >= 40):
+            continue
+        # teammates at the same position who were starters and missed the last game or are out this week
+        mates = []; seen_mates = set()
+        for q in up[(up.team == p.team) & (up.pos == p.pos) & (up.pid != p.pid)].pid.tolist() + \
+                 [x for x in cs[(cs.team == p.team) & (cs.pos == p.pos) & (cs.pid != p.pid)].pid.unique() if x not in set(up.pid)]:
+            QL = logs.get(q, [])
+            prior = [x for x in QL if x[0] < last[0]]
+            if len(prior) < 2 or np.mean([x[2] for x in prior]) < 50:
+                continue
+            missed = not any(x[0] == last[0] for x in QL)
+            st = INJ.get((q, game_week[p.game_id]), (None, None))[0]
+            rst = status.get(q)
+            if (missed or st in ('Out', 'Doubtful') or rst in ('RES', 'INA')) and q not in seen_mates:
+                seen_mates.add(q)
+                nm = cs[cs.pid == q].name.iloc[-1]
+                mates.append({'name': nm, 'missed_last': bool(missed), 'this_week': st or {'RES': 'Injured reserve', 'INA': 'Inactive last game'}.get(rst) or ('No report yet' if missed else 'Playing')})
+        kind = 'injury' if mates else 'role'
+        steps[p.pid] = {'kind': kind, 'last_week': int(last[0]), 'before': b, 'after': a, 'games_before': len(before), 'mates': mates,
+                        'opp_before': round(float(opp_b)), 'opp_after': int(opp_a)}
+
+    # ---------------- bet365 names, event ids and opening prices from the recorder
+    ev_by_game = {}; opening = {}
+    cpath = os.path.join(ROOT, 'data', 'prices', f'changes_{S}.csv')
+    if os.path.exists(cpath):
+        ch = pd.read_csv(cpath, dtype=str)
+        ch['ko'] = pd.to_datetime(ch.kickoff_utc, utc=True)
+        for g in week_games.itertuples():
+            h, a = TEAMS.get(g.home_team), TEAMS.get(g.away_team)
+            m = ch[(ch.home == h) & (ch.away == a)]
+            if m.empty: continue
+            gday = pd.Timestamp(g.gameday, tz='UTC')
+            m = m[(m.ko - gday).abs() < pd.Timedelta(days=3)]
+            if m.empty: continue
+            ev_by_game[g.game_id] = int(m.event_id.iloc[-1])
+            pp = m[m.market == 'Player Props']
+            for lab, grp in pp.groupby('label'):
+                mm = re.match(r'^(.*) \((Anytime TD|First TD Scorer)\)$', lab)
+                if not mm: continue
+                first = grp.sort_values('seen_utc').iloc[0]
+                opening.setdefault((g.game_id, mm.group(1)), {})[mm.group(2)] = [float(first.price), first.seen_utc]
+
+    players = []
+    for p in up.sort_values(['game_id', 'team', 'p'], ascending=[True, True, False]).itertuples():
+        names = {k[1] for k in opening if k[0] == p.game_id}
+        bk = None
+        for cand in names:
+            if nn(cand) == nn(p.name): bk = cand; break
+        if bk is None:
+            lo = [c for c in names if loose(c) == loose(p.name)]
+            if len(lo) == 1: bk = lo[0]
+        o = opening.get((p.game_id, bk), {}) if bk else {}
+        st, injury = INJ.get((p.pid, game_week[p.game_id]), (None, None))
+        L = logs.get(p.pid, [])
+        tw = team_games.get(p.team, [])
+        missed_last = bool(tw) and (not L or L[-1][0] != max(tw))
+        players.append({'id': p.pid, 'ml': missed_last, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
+                        'p': r1(p.p, 4), 'inj': st, 'injw': injury,
+                        'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'),
+                        'log': logs.get(p.pid, [])[-6:], 'step': steps.get(p.pid),
+                        'season': {'g': len(logs.get(p.pid, [])), 'td': int(sum(x[7] for x in logs.get(p.pid, [])))}})
+
+    # results for settling bets: every player-week this season (played or not, with TDs)
+    res = {}
+    for pid, g in cs.groupby('pid'):
+        res[pid] = {int(r.week): int(r.td) if r.played else -1 for r in g.itertuples()}
+    done_weeks = sorted(int(w) for w in gs[gs.home_score.notna()].week.unique())
+
+    out = {'built_utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'season': S, 'week': wk, 'weeks': weeks,
+           'data_to_week': int(cs.week.max()) if len(cs) else None, 'done_weeks': done_weeks,
+           'games': [{'id': g.game_id, 'home': g.home_team, 'away': g.away_team, 'homeName': TEAMS.get(g.home_team), 'awayName': TEAMS.get(g.away_team),
+                      'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1), 'ev': ev_by_game.get(g.game_id)}
+                     for g in week_games.sort_values('ko_utc').itertuples()],
+           'players': players, 'results': res,
+           'model': {'fit_rows': int(len(hist)), 'note': 'Anytime TD chance from share of team carries, targets, red zone and goal line chances, snaps and recent TDs, scaled by the game total and spread.'}}
+    os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)
+    with open(os.path.join(ROOT, 'data', 'nfl', 'week.json'), 'w') as f:
+        json.dump(out, f, separators=(',', ':'))
+    print(f'wrote week {wk}: {len(out["games"])} games, {len(players)} players, {sum(1 for x in players if x["step"])} step-ups, '
+          f'{sum(1 for x in players if x["bk"])} matched to bet365, {len(ev_by_game)} games matched to events')
+
+
+if __name__ == '__main__':
+    main()
