@@ -6,7 +6,7 @@
   const ODDS_KEY = '__ODDS_KEY__', OBASE = 'https://api.odds-api.io/v3/';
   const LS = 'nfltd_v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } };
-  const ST = Object.assign({stars: {}, done: {}, minEdge: 0, pos: 'ALL', game: 'ALL', minOdds: 1, hideDone: false, tab: 'value', q: '', incMissed: false}, load());
+  const ST = Object.assign({mk: 'Receiving Yards', stars: {}, done: {}, minEdge: 0, pos: 'ALL', game: 'ALL', minOdds: 1, hideDone: false, tab: 'value', q: '', incMissed: false}, load());
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(ST)); } catch (e) {} };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const nn = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.'\-]/g, ' ').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/\s+/g, '');
@@ -28,7 +28,7 @@
 #nfltd-root .btn{background:#1d252d;color:#e8eaed;border:1px solid #33404c;border-radius:7px;padding:6px 10px;font-size:13px;cursor:pointer}
 #nfltd-root .btn:hover{background:#26313b}
 #nfltd-root .btn.x{float:right;background:#3a1f22;border-color:#5b2c31}
-#nfltd-root .tabs{display:${MOBILE ? 'grid' : 'flex'};grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+#nfltd-root .tabs{display:${MOBILE ? 'grid' : 'flex'};grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
 #nfltd-root .tab{background:#161c22;border:1px solid #2a343e;border-radius:7px;padding:7px 12px;cursor:pointer;color:#c5ccd3;text-align:center}
 #nfltd-root .tab.on{background:#1f6feb;border-color:#1f6feb;color:#fff;font-weight:600}
 #nfltd-root .flt{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
@@ -86,13 +86,23 @@
 #nfltd-root .pbx span{display:block;font-size:10.5px;color:#8b97a3;text-transform:uppercase}
 #nfltd-root .gh{margin:14px 0 6px;font-weight:700;color:#cfd6dd;font-size:13px}
 #nfltd-root .help li{margin:6px 0}
+#nfltd-root .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#nfltd-root .chip{background:#161c22;border:1px solid #2a343e;border-radius:16px;padding:5px 11px;cursor:pointer;color:#c5ccd3;font-size:12.5px}
+#nfltd-root .chip.on{background:#2b3a4a;border-color:#4b78a8;color:#fff;font-weight:600}
+#nfltd-root .chip span{color:#8b97a3;margin-left:4px}
+#nfltd-root .hit{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;margin-right:6px;white-space:nowrap}
+#nfltd-root .hit.y{color:#3fb950}
+#nfltd-root .hit.n{color:#d9777f}
+#nfltd-root .side{font-size:10.5px;font-weight:700;color:#8b97a3;text-transform:uppercase;margin-right:4px}
+#nfltd-root .pstar{font-size:12px;cursor:pointer;border:1px solid #33404c;background:#161c22;color:#c5ccd3;border-radius:6px;padding:3px 7px;margin:2px 2px 0 0}
+#nfltd-root .pstar.on{background:#4d3b00;border-color:#ffcc33;color:#ffcc33}
 `;
   const st = document.createElement('style'); st.id = 'nfltd-style'; st.textContent = css; document.head.appendChild(st);
   const root = document.createElement('div'); root.id = 'nfltd-root'; document.body.appendChild(root);
   root.innerHTML = '<div class=wrap>Loading NFL data...</div>';
 
   let D = null, ODDS = {}, OAT = null, OERR = null, OPEN = null;
-  const P = {};  // computed per player-game
+  const P = {}, PP = {};  // per player-game, and per player-game-market
 
   // ---------- data ----------
   async function loadData() {
@@ -117,7 +127,12 @@
           const m = {};
           for (const mk of ((ev.bookmakers || {}).Bet365 || [])) {
             if (mk.name !== 'Player Props') continue;
-            for (const o of mk.odds || []) { const mm = String(o.label || '').match(/^(.*) \((Anytime TD|First TD Scorer)\)$/); if (!mm) continue; (m[mm[1]] = m[mm[1]] || {})[mm[2] === 'Anytime TD' ? 'a' : 'f'] = +o.over; }
+            for (const o of mk.odds || []) {
+              const mm = String(o.label || '').match(/^(.*) \(([^()]*)\)$/); if (!mm) continue;
+              const r = (m[mm[1]] = m[mm[1]] || {});
+              if (mm[2] === 'Anytime TD') r.a = +o.over; else if (mm[2] === 'First TD Scorer') r.f = +o.over;
+              else r[mm[2]] = {line: +o.hdp, over: +o.over || null, under: +o.under || null};
+            }
           }
           out[ev.id] = m;
         }
@@ -141,7 +156,26 @@
       const fresh = step === 'injury' && p.step.games_after <= 1;
       const hot = step === 'injury' && a && (a >= 4 || edge > 0) && !p.ml && p.inj !== 'Out';
       P[key] = {p, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      for (const mk of Object.keys(D.markets)) {
+        const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
+        const mean = p.m ? p.m[mk] : null;
+        const po = mean ? pOver(mk, mean, b.line) : null;
+        const eo = po != null && b.over ? po * b.over - 1 : null, eu = po != null && b.under ? (1 - po) * b.under - 1 : null;
+        const side = eo == null ? null : (eu == null || eo >= eu) ? 'over' : 'under';
+        const op = p.op && p.op[mk];
+        PP[key + '|' + mk] = {p, g, mk, key: key + '|' + mk, line: b.line, over: b.over, under: b.under, mean, po, eo, eu, side, best: side === 'over' ? eo : side === 'under' ? eu : null, step, fresh, op, vals: (p.log || []).map(l => propVal(mk, l))};
+      }
     }
+  }
+  const LI = {'Receptions': [11], 'Receiving Yards': [12], 'Rushing Yards': [13], 'Rush Attempts': [3], 'Rushing + Receiving Yards': [13, 12], 'Passing Yards': [14], 'Completions': [15], 'Passing Attempts': [16], 'TD Passes': [17], 'Interceptions': [18], 'Longest Reception': [19], 'Longest Rush': [20], 'Passing + Rushing Yards': [14, 13]};
+  const RI = {'Receptions': [1], 'Receiving Yards': [2], 'Rushing Yards': [3], 'Rush Attempts': [4], 'Rushing + Receiving Yards': [3, 2], 'Passing Yards': [5], 'Completions': [6], 'Passing Attempts': [7], 'TD Passes': [8], 'Interceptions': [9], 'Longest Reception': [10], 'Longest Rush': [11], 'Passing + Rushing Yards': [5, 3]};
+  const propVal = (mk, l) => LI[mk] && l.length > 20 ? [l[0], LI[mk].reduce((s, i) => s + l[i], 0)] : null;
+  function pOver(mk, mean, line) {
+    const q = D.pq[mk]; if (!q) return null;
+    if (q.type === 'pois') { const lam = mean * q.scale; let c = 0, t = Math.exp(-lam); for (let k = 0; k <= Math.floor(line); k++) { c += t; t *= lam / (k + 1); } return Math.min(.99, Math.max(.01, 1 - c)); }
+    const b = mean < q.edges[0] ? 0 : mean < q.edges[1] ? 1 : 2, x = line / mean, arr = q.q[b];
+    let n = 0; for (const v of arr) if (v > x) n++;
+    return Math.min(.99, Math.max(.01, (n + .5) / 100));
   }
 
   // ---------- helpers ----------
@@ -209,16 +243,16 @@ ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margi
   const listHTML = arr => MOBILE ? arr.map(x => rowHTML(x, OPEN === x.key)).join('') : `<table>${HEAD}${arr.map(x => rowHTML(x, OPEN === x.key)).join('')}</table>`;
 
   // ---------- views ----------
-  function filters(extra) {
+  function filters(extra, props) {
     const gopt = D.games.map(g => `<option value="${esc(g.id)}" ${ST.game === g.id ? 'selected' : ''}>${esc(gameName(g))} ${ko(g.ko)}</option>`).join('');
     return `<div class=flt ${MOBILE && !ST.fopen ? 'style=display:none' : ''}>
 <select data-f=game><option value=ALL>All games</option>${gopt}</select>
 <select data-f=pos>${['ALL', 'RB', 'WR', 'TE', 'QB'].map(v => `<option ${ST.pos === v ? 'selected' : ''} value=${v}>${v === 'ALL' ? 'All positions' : v}</option>`).join('')}</select>
 ${extra ? `<label>Min value</label><select data-f=minEdge>${[[-9, 'Any'], [0, '0%'], [.1, '10%'], [.2, '20%'], [.3, '30%'], [.5, '50%']].map(([v, l]) => `<option value=${v} ${+ST.minEdge === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
-<label>Min odds</label><select data-f=minOdds>${[[1, 'Any'], [3, '2/1+'], [5, '4/1+'], [8, '7/1+'], [11, '10/1+']].map(([v, l]) => `<option value=${v} ${+ST.minOdds === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+${props ? '' : '<label>Min odds</label>'}<select data-f=minOdds ${props ? 'style=display:none' : ''}>${[[1, 'Any'], [3, '2/1+'], [5, '4/1+'], [8, '7/1+'], [11, '10/1+']].map(([v, l]) => `<option value=${v} ${+ST.minOdds === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
 <input data-f=q placeholder="Search player" value="${esc(ST.q)}" size=14>
 <label><input type=checkbox data-f=hideDone ${ST.hideDone ? 'checked' : ''}> Hide done</label>
-${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checked' : ''}> Include players who missed last game</label>` : ''}</div>`;
+${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checked' : ''}> Include players who missed last game</label>` : ''}</div>`;
   }
 
   function viewValue() {
@@ -227,6 +261,43 @@ ${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checke
     const priced = Object.values(P).filter(x => x.a).length;
     return filters(true) + `<div class=note>Every player bet365 prices, best value first. Value = how much bigger bet365's price is than the fair price. ${priced} players priced. Click a player for his numbers.</div>` + listHTML(arr) +
       (arr.length ? '' : '<div class=note>Nothing matches these filters.</div>');
+  }
+  const hits = x => { const v = x.vals.filter(Boolean).slice(-6); if (!v.length) return '<span class=nd>no games</span>'; const n = v.filter(a => a[1] > x.line).length; return v.map(a => `<span class="hit ${a[1] > x.line ? 'y' : 'n'}" title="week ${a[0]}">${a[1]}</span>`).join('') + `<div class=sub>${n} of ${v.length} over ${x.line}</div>`; };
+  const fairp = p => p ? pr(1 / p) : '<span class=nd>-</span>';
+  const pmove = x => { if (!x.op) return '<span class=nd>-</span>'; const [l, o, u, at] = x.op; const lc = x.line > l ? 'up' : x.line < l ? 'dn' : ''; return `<span class="mv ${lc}">${l} &rarr; ${x.line}</span><div class=sub>${o ? dec(o) : '-'}/${u ? dec(u) : '-'} then &middot; ${ago(at)}</div>`; };
+  function propRow(x) {
+    const p = x.p, ko_ = x.key + '|over', ku = x.key + '|under', done = !!ST.done[x.key];
+    const sbtn = (k, side, price) => price ? `<button class="pstar ${ST.stars[k] ? 'on' : ''}" data-pstar="${esc(x.key)}" data-side=${side}>&#9733; ${side === 'over' ? 'Over' : 'Under'}</button>` : '';
+    const best = x.best != null ? `<span class=side>${x.side}</span>${badge(x.best)}` : '<span class=nd>no fair price</span>';
+    if (MOBILE) return `<div class="card ${done ? 'done' : ''}"><div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div>
+<div class=pn>${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}</div>
+<div class=pbx><div><span>Line</span><b>${x.line}</b><i>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</i></div><div><span>Over</span>${pr(x.over)}<div class=sub>fair ${x.po ? dec(1 / x.po) : '-'}</div></div><div><span>Under</span>${pr(x.under)}<div class=sub>fair ${x.po ? dec(1 / (1 - x.po)) : '-'}</div></div></div>
+<div class=crow><div>${best}</div><div>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</div></div>
+<div style=margin-top:6px>${hits(x)}</div><div class=sub style=margin-top:4px>Opened: ${pmove(x)}</div></div>`;
+    return `<tr class="${done ? 'done' : ''}"><td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
+<td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}${p.inj ? '<span class="tag ij">' + esc(p.inj) + '</span>' : ''}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
+<td><b>${x.line}</b><div class=sub>avg ${x.mean != null ? x.mean.toFixed(1) : '-'}</div></td>
+<td>${pr(x.over)}<div class=sub>fair ${x.po ? dec(1 / x.po) : '-'}</div></td><td>${pr(x.under)}<div class=sub>fair ${x.po ? dec(1 / (1 - x.po)) : '-'}</div></td>
+<td>${best}</td><td>${pmove(x)}</td><td>${hits(x)}</td><td style=white-space:nowrap>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</td></tr>`;
+  }
+  function viewProps() {
+    const all = Object.values(PP);
+    const counts = {}; for (const x of all) counts[x.mk] = (counts[x.mk] || 0) + 1;
+    const mks = Object.keys(D.markets).filter(m => counts[m]);
+    if (!counts[ST.mk] && mks.length) ST.mk = mks.includes('Receiving Yards') ? 'Receiving Yards' : mks[0];
+    let h = `<div class=chips>${Object.keys(D.markets).map(m => `<div class="chip ${ST.mk === m ? 'on' : ''}" data-mk="${esc(m)}">${esc(m)}<span>${counts[m] || 0}</span></div>`).join('')}</div>` + filters(true, true);
+    let arr = all.filter(x => x.mk === ST.mk).filter(x => {
+      if (ST.game !== 'ALL' && x.p.g !== ST.game) return false;
+      if (ST.pos !== 'ALL' && x.p.pos !== ST.pos) return false;
+      if (ST.hideDone && ST.done[x.key]) return false;
+      if (ST.q && !nn(x.p.n).includes(nn(ST.q))) return false;
+      if (+ST.minEdge > -9 && (x.best == null || x.best < +ST.minEdge)) return false;
+      return true;
+    }).sort((a, b) => (b.best ?? -9) - (a.best ?? -9));
+    h += `<div class=note>bet365's ${esc(ST.mk)} lines, best value first. Fair prices come from the player's average over his recent full games (shown under the line) and how spread out results are for players like him. The coloured numbers are his last games: green beat the line, red didn't. bet365 adds most of these markets a day or two before each game. These fair prices haven't been tested against past bet365 prices yet, so treat them as a guide.</div>`;
+    if (!mks.length) return h + '<div class=note>bet365 hasn\'t priced any player markets apart from touchdowns for these games yet. Check back nearer the games.</div>';
+    if (!arr.length) return h + '<div class=note>Nothing matches these filters.</div>';
+    return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Best value</th><th>Opened &rarr; now</th><th>Last 6 games</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
   }
   function viewSteps() {
     let arr = filt(Object.values(P)).filter(x => x.step);
@@ -246,22 +317,32 @@ ${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checke
     return h;
   }
   function settle(b) {
+    if (b.res && b.res !== 'pending') return b.res;  // settled earlier and kept
     const r = D.results[b.id]; const w = r ? r[b.wk] : undefined;
-    if (w === undefined) return D.done_weeks && D.done_weeks.includes(b.wk) && r ? 'void' : 'pending';
-    return w < 0 ? 'void' : w > 0 ? 'won' : 'lost';
+    let out;
+    if (w === undefined) out = D.done_weeks && D.done_weeks.includes(b.wk) && r ? 'void' : 'pending';
+    else if (w === -1) out = 'void';
+    else {
+      const arr = Array.isArray(w) ? w : [w];
+      if (b.kind === 'prop') { const v = (RI[b.mk] || []).reduce((s, i) => s + (arr[i] ?? 0), 0); out = v === b.line ? 'void' : (v > b.line) === (b.side === 'over') ? 'won' : 'lost'; b.actual = v; }
+      else out = arr[0] > 0 ? 'won' : 'lost';
+    }
+    if (out !== 'pending') { b.res = out; save(); }
+    return out;
   }
+  const betLabel = b => b.kind === 'prop' ? `${esc(b.mk)} ${b.side === 'over' ? 'Over' : 'Under'} ${b.line}${b.actual != null ? ' <span class=sub>(got ' + b.actual + ')</span>' : ''}` : 'Anytime TD';
   function viewBets(resultsOnly) {
-    const bets = Object.entries(ST.stars).map(([k, b]) => ({k, ...b, res: settle(b)})).sort((a, b) => new Date(b.ko) - new Date(a.ko));
+    const bets = Object.entries(ST.stars).map(([k, b]) => { const res = settle(b); return {k, ...b, res}; }).sort((a, b) => new Date(b.ko) - new Date(a.ko));
     const shown = resultsOnly ? bets.filter(b => b.res !== 'pending') : bets.filter(b => b.res === 'pending');
     const st = bets.filter(b => b.res === 'won' || b.res === 'lost');
     const pl = st.reduce((s, b) => s + (b.res === 'won' ? b.price - 1 : -1), 0);
     const su = st.filter(b => b.step === 'injury'), spl = su.reduce((s, b) => s + (b.res === 'won' ? b.price - 1 : -1), 0);
     let h = '';
-    if (resultsOnly) h += `<div class=sum><div>Settled bets<b>${st.length}</b></div><div>Winners<b>${st.filter(b => b.res === 'won').length}</b></div><div>Profit (1pt)<b class=${pl >= 0 ? 'won' : 'lost'}>${pl >= 0 ? '+' : ''}${pl.toFixed(2)}</b></div><div>ROI<b>${st.length ? Math.round(100 * pl / st.length) + '%' : '-'}</b></div><div>Step-ups only<b class=${spl >= 0 ? 'won' : 'lost'}>${su.length ? (spl >= 0 ? '+' : '') + spl.toFixed(2) + ' (' + su.length + ')' : '-'}</b></div></div>`;
+    if (resultsOnly) h += `<div class=sum><div>Settled bets<b>${st.length}</b></div><div>Winners<b>${st.filter(b => b.res === 'won').length}</b></div><div>Profit (1pt)<b class=${pl >= 0 ? 'won' : 'lost'}>${pl >= 0 ? '+' : ''}${pl.toFixed(2)}</b></div><div>ROI<b>${st.length ? Math.round(100 * pl / st.length) + '%' : '-'}</b></div><div>Touchdowns<b>${(() => { const a = st.filter(b => b.kind !== 'prop'); const v = a.reduce((s, b) => s + (b.res === 'won' ? b.price - 1 : -1), 0); return a.length ? (v >= 0 ? '+' : '') + v.toFixed(2) + ' (' + a.length + ')' : '-'; })()}</b></div><div>Player props<b>${(() => { const a = st.filter(b => b.kind === 'prop'); const v = a.reduce((s, b) => s + (b.res === 'won' ? b.price - 1 : -1), 0); return a.length ? (v >= 0 ? '+' : '') + v.toFixed(2) + ' (' + a.length + ')' : '-'; })()}</b></div><div>Step-ups only<b class=${spl >= 0 ? 'won' : 'lost'}>${su.length ? (spl >= 0 ? '+' : '') + spl.toFixed(2) + ' (' + su.length + ')' : '-'}</b></div></div>`;
     else h += '<div class=note>Stars you\'ve saved for games not yet settled. The price saved is bet365\'s price when you starred it. Results settle the morning after each game, once the stats update.</div>';
     if (!shown.length) return h + `<div class=note>${resultsOnly ? 'No settled bets yet.' : 'No saved bets. Tap the star next to a player to save him here.'}</div>`;
-    if (MOBILE) return h + shown.map(b => `<div class="card ${ST.done[b.k] ? 'done' : ''}"><div class=crow><div class=sub>${esc(b.game)} &middot; ${ko(b.ko)}</div><div><button class="star on" data-star="${esc(b.k)}">&#9733;</button><button class="tick ${ST.done[b.k] ? 'on' : ''}" data-done="${esc(b.k)}">&#10003;</button></div></div><div class=pn>${esc(b.name)} <span class=sub>${b.pos}</span>${b.step === 'injury' ? '<span class="tag su">STEP-UP</span>' : ''}</div><div class=pbx><div><span>Taken</span>${pr(b.price)}</div><div><span>Fair then</span>${pr(b.fair)}</div><div><span>Result</span><b class=${b.res}>${b.res.toUpperCase()}</b></div></div></div>`).join('');
-    return h + `<table><tr><th></th><th></th><th>Player</th><th>Game</th><th>Price</th><th>Fair then</th><th>Value then</th><th>Result</th><th>Profit</th></tr>` + shown.map(b => `<tr class="${ST.done[b.k] ? 'done' : ''}"><td><button class="star on" data-star="${esc(b.k)}">&#9733;</button></td><td><button class="tick ${ST.done[b.k] ? 'on' : ''}" data-done="${esc(b.k)}">&#10003;</button></td><td><span class=pn>${esc(b.name)}</span> <span class=sub>${b.pos} ${b.team}</span>${b.step === 'injury' ? '<span class="tag su">STEP-UP</span>' : ''}</td><td>${esc(b.game)}<div class=sub>${ko(b.ko)}</div></td><td>${pr(b.price)}</td><td>${pr(b.fair)}</td><td>${badge(b.price / b.fair - 1)}</td><td><b class=${b.res}>${b.res.toUpperCase()}</b></td><td>${b.res === 'won' ? '<b class=won>+' + (b.price - 1).toFixed(2) + '</b>' : b.res === 'lost' ? '<b class=lost>-1.00</b>' : ''}</td></tr>`).join('') + '</table>' +
+    if (MOBILE) return h + shown.map(b => `<div class="card ${ST.done[b.k] ? 'done' : ''}"><div class=crow><div class=sub>${esc(b.game)} &middot; ${ko(b.ko)}</div><div><button class="star on" data-star="${esc(b.k)}">&#9733;</button><button class="tick ${ST.done[b.k] ? 'on' : ''}" data-done="${esc(b.k)}">&#10003;</button></div></div><div class=pn>${esc(b.name)} <span class=sub>${b.pos}</span>${b.step === 'injury' ? '<span class="tag su">STEP-UP</span>' : ''}</div><div class=sub>${betLabel(b)}</div><div class=pbx><div><span>Taken</span>${pr(b.price)}</div><div><span>Fair then</span>${b.fair ? pr(b.fair) : '-'}</div><div><span>Result</span><b class=${b.res}>${b.res.toUpperCase()}</b></div></div></div>`).join('');
+    return h + `<table><tr><th></th><th></th><th>Player</th><th>Bet</th><th>Game</th><th>Price</th><th>Fair then</th><th>Value then</th><th>Result</th><th>Profit</th></tr>` + shown.map(b => `<tr class="${ST.done[b.k] ? 'done' : ''}"><td><button class="star on" data-star="${esc(b.k)}">&#9733;</button></td><td><button class="tick ${ST.done[b.k] ? 'on' : ''}" data-done="${esc(b.k)}">&#10003;</button></td><td><span class=pn>${esc(b.name)}</span> <span class=sub>${b.pos} ${b.team}</span>${b.step === 'injury' ? '<span class="tag su">STEP-UP</span>' : ''}</td><td>${betLabel(b)}</td><td>${esc(b.game)}<div class=sub>${ko(b.ko)}</div></td><td>${pr(b.price)}</td><td>${b.fair ? pr(b.fair) : '<span class=nd>-</span>'}</td><td>${b.fair ? badge(b.price / b.fair - 1) : ''}</td><td><b class=${b.res}>${b.res.toUpperCase()}</b></td><td>${b.res === 'won' ? '<b class=won>+' + (b.price - 1).toFixed(2) + '</b>' : b.res === 'lost' ? '<b class=lost>-1.00</b>' : ''}</td></tr>`).join('') + '</table>' +
       (resultsOnly ? '<div class=note><button class=btn data-act=backup>Back up my bets</button> <button class=btn data-act=restore>Restore a backup</button></div>' : '');
   }
   function viewHelp() {
@@ -269,6 +350,7 @@ ${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checke
 <li><b>Fair</b> is the price the model thinks is right for him to score a touchdown at any time. It comes from his share of his team's carries, targets, red zone and goal line chances, his snaps and recent touchdowns, scaled by how many points bet365's game lines expect his team to score.</li>
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
+<li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, the fair prices, the player's recent average, and his last games against the line. Save a bet with the Over or Under star button.</li>
 <li><b>STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
 <li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
 <li><b>Honest note:</b> tested on this season's games against bet365's kick-off prices, bet365 was slightly sharper than the model. Players at +30% value or more made +7% over 284 bets, but all of that came from weeks 3 to 7, and weeks 8 to 12 broke even. Injury step-ups lost money at kick-off prices. So there's no proven edge yet. The open question is whether bet365's <b>early</b> prices are slower, which the Opened &rarr; now column and your Results will show over the next few weeks.</li>
@@ -279,23 +361,31 @@ ${extra ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed ? 'checke
   function render() {
     if (!D) return;
     const y = root.scrollTop;
-    const tabs = [['value', 'Value'], ['steps', 'Step-ups'], ['games', 'Games'], ['bets', 'My bets'], ['results', 'Results'], ['help', 'Help']];
-    let body = ST.tab === 'value' ? viewValue() : ST.tab === 'steps' ? viewSteps() : ST.tab === 'games' ? viewGames() : ST.tab === 'bets' ? viewBets(false) : ST.tab === 'results' ? viewBets(true) : viewHelp();
+    const tabs = [['value', 'Touchdowns'], ['props', 'Player props'], ['steps', 'Step-ups'], ['games', 'Games'], ['bets', 'My bets'], ['results', 'Results'], ['help', 'Help']];
+    let body = ST.tab === 'value' ? viewValue() : ST.tab === 'props' ? viewProps() : ST.tab === 'steps' ? viewSteps() : ST.tab === 'games' ? viewGames() : ST.tab === 'bets' ? viewBets(false) : ST.tab === 'results' ? viewBets(true) : viewHelp();
     root.innerHTML = `<div class=top><button class="btn x" data-act=close>Close</button><h1>NFL TD</h1><div class=meta>Week ${D.weeks.join('-')} &middot; stats to wk ${D.data_to_week} &middot; data ${ago(D.built_utc)} &middot; ${OERR ? '<span class=dn>odds error: ' + esc(OERR) + '</span>' : OAT ? 'bet365 ' + ago(OAT) : 'loading bet365...'}</div>
 <div class=tabs>${tabs.map(([k, l]) => `<div class="tab ${ST.tab === k ? 'on' : ''}" data-tab=${k}>${l}</div>`).join('')}</div>
-<div style=margin-top:8px><button class=btn data-act=odds>Refresh prices</button>${MOBILE && ['value', 'steps', 'games'].includes(ST.tab) ? ` <button class=btn data-act=fopen>${ST.fopen ? 'Filters &#9652;' : 'Filters &#9662;'}</button>` : ''}</div></div><div class=wrap>${body}</div>`;
+<div style=margin-top:8px><button class=btn data-act=odds>Refresh prices</button>${MOBILE && ['value', 'props', 'steps', 'games'].includes(ST.tab) ? ` <button class=btn data-act=fopen>${ST.fopen ? 'Filters &#9652;' : 'Filters &#9662;'}</button>` : ''}</div></div><div class=wrap>${body}</div>`;
     root.scrollTop = y;
   }
 
   // ---------- events ----------
   root.addEventListener('click', e => {
-    const t = e.target.closest('[data-tab],[data-star],[data-done],[data-act],[data-open]');
+    const t = e.target.closest('[data-tab],[data-star],[data-pstar],[data-mk],[data-done],[data-act],[data-open]');
     if (!t) return;
     if (t.dataset.tab) { ST.tab = t.dataset.tab; OPEN = null; save(); render(); root.scrollTop = 0; return; }
     if (t.dataset.star) {
       e.stopPropagation(); const k = t.dataset.star;
       if (ST.stars[k]) delete ST.stars[k];
       else { const x = P[k]; if (!x || !x.a) { alert('No bet365 price for this player yet, so there is nothing to save.'); return; } ST.stars[k] = {id: x.p.id, name: x.p.n, pos: x.p.pos, team: x.p.t, game: gameName(x.g), ko: x.g.ko, wk: x.g.wk || D.week, price: x.a, fair: 1 / x.p.p, step: x.step, at: new Date().toISOString()}; }
+      save(); render(); return;
+    }
+    if (t.dataset.mk) { ST.mk = t.dataset.mk; save(); render(); return; }
+    if (t.dataset.pstar) {
+      e.stopPropagation(); const x = PP[t.dataset.pstar], side = t.dataset.side, k = t.dataset.pstar + '|' + side;
+      if (ST.stars[k]) delete ST.stars[k];
+      else if (x) { const price = side === 'over' ? x.over : x.under; const pf = x.po == null ? null : side === 'over' ? x.po : 1 - x.po;
+        ST.stars[k] = {kind: 'prop', mk: x.mk, line: x.line, side, id: x.p.id, name: x.p.n, pos: x.p.pos, team: x.p.t, game: gameName(x.g), ko: x.g.ko, wk: x.g.wk || D.week, price, fair: pf ? 1 / pf : null, step: x.step, at: new Date().toISOString()}; }
       save(); render(); return;
     }
     if (t.dataset.done) { e.stopPropagation(); const k = t.dataset.done; if (ST.done[k]) delete ST.done[k]; else ST.done[k] = 1; save(); render(); return; }

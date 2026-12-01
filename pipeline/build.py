@@ -16,6 +16,13 @@ DATA = os.environ.get('NFL_DATA_DIR', '/tmp/nflverse')
 REL = 'https://github.com/nflverse/nflverse-data/releases/download/'
 GAMES_URL = 'https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv'
 POS = ['RB', 'WR', 'TE', 'QB']
+STATS = ['rec', 'recyd', 'lrec', 'rushyd', 'lrush', 'pyd', 'cmp', 'att', 'ptd', 'pint']
+# bet365 market name -> how to get the player's number for a game
+MARKETS = {'Receptions': ['rec'], 'Receiving Yards': ['recyd'], 'Rushing Yards': ['rushyd'], 'Rush Attempts': ['car'],
+           'Rushing + Receiving Yards': ['rushyd', 'recyd'], 'Passing Yards': ['pyd'], 'Completions': ['cmp'],
+           'Passing Attempts': ['att'], 'TD Passes': ['ptd'], 'Interceptions': ['pint'], 'Longest Reception': ['lrec'],
+           'Longest Rush': ['lrush'], 'Passing + Rushing Yards': ['pyd', 'rushyd']}
+POISSON = {'TD Passes', 'Interceptions'}
 SH = ['s_car', 's_rzcar', 's_glcar', 's_tgt', 's_rztgt', 's_i10tgt']
 FEAT = ['p_s_glcar', 'p_s_rzcar', 'p_s_car', 'p_s_rztgt', 'p_s_i10tgt', 'p_s_tgt', 'l_s_rzcar', 'l_s_tgt', 'l_snp', 'p_td']
 TEAMS = {'ARI': 'Arizona Cardinals', 'ATL': 'Atlanta Falcons', 'BAL': 'Baltimore Ravens', 'BUF': 'Buffalo Bills',
@@ -56,7 +63,8 @@ def files(season):
 def season_table(y, F):
     cols = ['game_id', 'season_type', 'week', 'home_team', 'away_team', 'posteam', 'yardline_100', 'play_type',
             'rush_attempt', 'pass_attempt', 'two_point_attempt', 'touchdown', 'pass_touchdown', 'rush_touchdown',
-            'td_team', 'td_player_id', 'rusher_player_id', 'receiver_player_id', 'spread_line', 'total_line']
+            'td_team', 'td_player_id', 'rusher_player_id', 'receiver_player_id', 'spread_line', 'total_line',
+            'passer_player_id', 'passing_yards', 'receiving_yards', 'rushing_yards', 'complete_pass', 'interception', 'sack']
     p = pd.read_csv(F[('pbp', y)], usecols=cols, low_memory=False)
     p = p[p.season_type.isin(['REG', 'POST'])]
     games = p.groupby('game_id').agg(week=('week', 'first'), home=('home_team', 'first'), away=('away_team', 'first'),
@@ -74,23 +82,35 @@ def season_table(y, F):
     pg = pd.concat([cnt(ru, 'rusher_player_id', 'car'), cnt(ru[ru.rz], 'rusher_player_id', 'rzcar'),
                     cnt(ru[ru.gl], 'rusher_player_id', 'glcar'), cnt(pa, 'receiver_player_id', 'tgt'),
                     cnt(pa[pa.rz], 'receiver_player_id', 'rztgt'), cnt(pa[pa.i10], 'receiver_player_id', 'i10tgt')], axis=1).fillna(0).reset_index()
+    cp = pa[pa.complete_pass == 1]
+    pas = pl[(pl.pass_attempt == 1) & (pl.sack != 1) & pl.passer_player_id.notna()]
+    def agg(df, key, col, fn, name):
+        return df.groupby(['game_id', 'posteam', key])[col].agg(fn).rename(name).rename_axis(['game_id', 'team', 'pid'])
+    extra = pd.concat([
+        cp.groupby(['game_id', 'posteam', 'receiver_player_id']).size().rename('rec').rename_axis(['game_id', 'team', 'pid']),
+        agg(cp, 'receiver_player_id', 'receiving_yards', 'sum', 'recyd'), agg(cp, 'receiver_player_id', 'receiving_yards', 'max', 'lrec'),
+        agg(ru, 'rusher_player_id', 'rushing_yards', 'sum', 'rushyd'), agg(ru, 'rusher_player_id', 'rushing_yards', 'max', 'lrush'),
+        agg(pas, 'passer_player_id', 'passing_yards', 'sum', 'pyd'), agg(pas, 'passer_player_id', 'complete_pass', 'sum', 'cmp'),
+        pas.groupby(['game_id', 'posteam', 'passer_player_id']).size().rename('att').rename_axis(['game_id', 'team', 'pid']),
+        agg(pas, 'passer_player_id', 'pass_touchdown', 'sum', 'ptd'), agg(pas, 'passer_player_id', 'interception', 'sum', 'pint')], axis=1).reset_index()
     tds = p[(p.touchdown == 1) & p.td_player_id.notna()].groupby(['game_id', 'td_player_id']).size().rename('td').reset_index()
+    pg = pg.merge(extra, on=['game_id', 'team', 'pid'], how='outer')
     pg = pg.merge(tds.rename(columns={'td_player_id': 'pid'}), on=['game_id', 'pid'], how='outer')
-    for c in ['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td']:
+    for c in ['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td'] + STATS:
         pg[c] = pg[c].fillna(0)
     pg = pg.merge(games[['game_id', 'week']], on='game_id')
     r = pd.read_csv(F[('roster', y)], low_memory=False, usecols=['team', 'position', 'full_name', 'gsis_id', 'pfr_id', 'week', 'status'])
     rw = r[['gsis_id', 'week', 'team']].drop_duplicates(['gsis_id', 'week'])
     pg = pg.merge(rw.rename(columns={'gsis_id': 'pid', 'team': 'rteam'}), on=['pid', 'week'], how='left')
     pg['team'] = pg.team.fillna(pg.rteam)
-    pg = pg.dropna(subset=['team']).groupby(['game_id', 'team', 'pid'], as_index=False)[['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td']].sum()
+    pg = pg.dropna(subset=['team']).groupby(['game_id', 'team', 'pid'], as_index=False)[['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td'] + STATS].sum()
     s = pd.read_csv(F[('snaps', y)])
     s = s[s.offense_snaps > 0][['game_id', 'pfr_player_id', 'player', 'position', 'team', 'offense_snaps', 'offense_pct']]
     pfr2g = r.dropna(subset=['pfr_id']).drop_duplicates('pfr_id').set_index('pfr_id').gsis_id
     s['pid'] = s.pfr_player_id.map(pfr2g)
     s = s.dropna(subset=['pid'])
     t = s[['game_id', 'team', 'pid', 'offense_snaps', 'offense_pct', 'player', 'position']].merge(pg, on=['game_id', 'team', 'pid'], how='outer')
-    for c in ['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td', 'offense_snaps', 'offense_pct']:
+    for c in ['car', 'rzcar', 'glcar', 'tgt', 'rztgt', 'i10tgt', 'td', 'offense_snaps', 'offense_pct'] + STATS:
         t[c] = t[c].fillna(0)
     t = t.merge(games, on='game_id', how='left')
     t['opp'] = np.where(t.team == t.home, t.away, t.home)
@@ -121,7 +141,7 @@ def rolling(t, hl=3.0, season_pen=0.35, miss_w=0.5):
     """Decayed averages of each player's shares over his PRIOR games.
     Team games he missed count as games with no role (weight miss_w), so a player
     who hasn't played for weeks loses the role he had before."""
-    cols = SH + ['snp', 'td']
+    cols = SH + ['snp', 'td'] + ['car'] + STATS
     out = {f'{p}_{c}': np.full(len(t), np.nan) for p in ('p', 'l') for c in cols}
     out['n_prev'] = np.zeros(len(t)); out['missed'] = np.zeros(len(t))
     a = 0.5 ** (1 / hl)
@@ -152,6 +172,38 @@ def rolling(t, hl=3.0, season_pen=0.35, miss_w=0.5):
             prev = se[j]
     for k, v in out.items():
         t[k] = v
+    return t
+
+
+def prop_means(t, n_max=8, hl=4.0):
+    """For each row, the player's expected number in every prop market, from his prior played games
+    (this season, topped up from last season if he has fewer than 4). Games that were clearly cut
+    short (under 35% of his usual number) are left out, since a bet needs him to play."""
+    a = 0.5 ** (1 / hl)
+    vals = {mk: sum(t[c] for c in parts).values for mk, parts in MARKETS.items()}
+    out = {mk: np.full(len(t), np.nan) for mk in MARKETS}
+    pl = t.played.values; se = t.season.values
+    for _, g in t.groupby('pid', sort=False):
+        idx = g.index.values
+        hist = []  # (season, row index) of played games so far
+        for i in idx:
+            cur = [j for (ss, j) in hist if ss == se[i]]
+            if len(cur) < 4:
+                cur = [j for (ss, j) in hist if ss in (se[i], se[i] - 1)]
+            cur = cur[-n_max:]
+            if cur:
+                for mk in MARKETS:
+                    v = vals[mk][cur]
+                    w = a ** np.arange(len(v))[::-1]
+                    if len(v) >= 4:
+                        med = np.median(v)
+                        keep = v >= 0.35 * med if med > 0 else np.ones(len(v), bool)
+                        v, w = v[keep], w[keep]
+                    out[mk][i] = (v * w).sum() / w.sum() if len(v) else np.nan
+            if pl[i]:
+                hist.append((se[i], i))
+    for mk in MARKETS:
+        t['pm_' + mk] = out[mk]
     return t
 
 
@@ -245,10 +297,11 @@ def main():
                     continue
                 syn.append({'pid': p.pid, 'season': S, 'week': int(g.week), 'game_id': g.game_id, 'team': team, 'opp': opp,
                             'is_home': int(side == 'home'), 'pos': p.pos, 'name': p.name, 'ipts': ip, 'played': 0, 'td': 0,
-                            'key': S * 100 + int(g.week), 'syn': 1, **{c: 0 for c in SH + ['snp']}})
+                            'key': S * 100 + int(g.week), 'syn': 1, **{c: 0 for c in SH + ['snp', 'car'] + STATS}})
     t['syn'] = 0
     t = pd.concat([t, pd.DataFrame(syn)], ignore_index=True).sort_values(['pid', 'key', 'syn']).reset_index(drop=True)
     t = rolling(t)
+    t = prop_means(t)
     hist = t[(t.syn == 0) & (t.played == 1) & (t.n_prev >= 2) & t.ipts.notna()]
     th = fit(hist)
     up = t[(t.syn == 1) & (t.n_prev >= 1)].copy()
@@ -266,7 +319,8 @@ def main():
     for pid, g in cs[cs.played == 1].groupby('pid'):
         logs[pid] = [[int(r.week), r.opp, int(round(r.snp * 100)), int(r.car), int(r.tgt), int(r.rzcar + r.rztgt), int(r.glcar + r.i10tgt), int(r.td),
                       int(round(r.s_car * 100)), int(round(r.s_tgt * 100)),
-                      int(round(100 * (r.car + r.tgt) / max(1, (r.T_car or 0) + (r.T_tgt or 0))))] for r in g.sort_values('week').itertuples()]
+                      int(round(100 * (r.car + r.tgt) / max(1, (r.T_car or 0) + (r.T_tgt or 0)))),
+                      int(r.rec), int(r.recyd), int(r.rushyd), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush)] for r in g.sort_values('week').itertuples()]
 
     # ---------------- injury step-ups
     def per_game(rows):
@@ -325,7 +379,7 @@ def main():
                         'opp_before': round(float(opp_b)), 'opp_after': round(float(opp_a))}
 
     # ---------------- bet365 names, event ids and opening prices from the recorder
-    ev_by_game = {}; opening = {}
+    ev_by_game = {}; opening = {}; ch = None
     cpath = os.path.join(ROOT, 'data', 'prices', f'changes_{S}.csv')
     if os.path.exists(cpath):
         ch = pd.read_csv(cpath, dtype=str)
@@ -345,6 +399,45 @@ def main():
                 first = grp.sort_values('seen_utc').iloc[0]
                 opening.setdefault((g.game_id, mm.group(1)), {})[mm.group(2)] = [float(first.price), first.seen_utc]
 
+    # ---------------- player props: expected number per game and how spread out results are
+    hp = t[(t.syn == 0) & (t.played == 1) & (t.n_prev >= 3) & (t.season >= S - 1)]
+    # leave out games that were cut short, as the prices assume a full game
+    hp = hp[hp.snp >= 0.3]
+    PQ = {}
+    for mk, parts in MARKETS.items():
+        m = hp['pm_' + mk].fillna(0); y = sum(hp[c] for c in parts)
+        ok = m > (0.4 if mk in ('Receptions', 'Rush Attempts', 'Completions', 'Passing Attempts', 'TD Passes', 'Interceptions') else 4)
+        if mk in ('Completions', 'Passing Attempts', 'Passing Yards', 'TD Passes', 'Interceptions', 'Passing + Rushing Yards'):
+            ok &= hp.pos == 'QB'
+        m, y = m[ok], y[ok]
+        if mk in POISSON:
+            PQ[mk] = {'type': 'pois', 'scale': r1(y.sum() / m.sum(), 3)}
+            continue
+        edges = list(np.quantile(m, [1 / 3, 2 / 3]))
+        bins = np.digitize(m, edges)
+        PQ[mk] = {'type': 'ratio', 'edges': [r1(e, 2) for e in edges],
+                  'q': [[r1(v, 3) for v in np.percentile((y / m)[bins == b], np.arange(1, 100))] for b in range(3)]}
+    def prop_out(i):
+        out = {}
+        for mk in MARKETS:
+            v = up.at[i, 'pm_' + mk]
+            if v == v and v > 0.05: out[mk] = r1(v, 2)
+        return out
+
+    # opening bet365 prices for every player market, from the recorder
+    opening_props = {}
+    if os.path.exists(cpath):
+        for g in week_games.itertuples():
+            h, a = TEAMS.get(g.home_team), TEAMS.get(g.away_team)
+            m = ch[(ch.home == h) & (ch.away == a) & (ch.market == 'Player Props')]
+            if m.empty: continue
+            m = m[(m.ko - pd.Timestamp(g.gameday, tz='UTC')).abs() < pd.Timedelta(days=3)].sort_values('seen_utc')
+            for lab, grp in m.groupby('label'):
+                mm = re.match(r'^(.*) \(([^()]*)\)$', lab)
+                if not mm or mm.group(2) not in MARKETS: continue
+                f = grp.iloc[0]
+                opening_props.setdefault((g.game_id, mm.group(1)), {})[mm.group(2)] = [float(f.line), float(f.price) if f.price == f.price else None, float(f.under) if isinstance(f.under, str) else None, f.seen_utc]
+
     players = []
     for p in up.sort_values(['game_id', 'team', 'p'], ascending=[True, True, False]).itertuples():
         names = {k[1] for k in opening if k[0] == p.game_id}
@@ -361,14 +454,16 @@ def main():
         missed_last = bool(tw) and (not L or L[-1][0] != max(tw))
         players.append({'id': p.pid, 'ml': missed_last, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
                         'p': r1(p.p, 4), 'inj': st, 'injw': injury,
-                        'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'),
+                        'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'), 'm': prop_out(p.Index),
+                        'op': opening_props.get((p.game_id, bk)) if bk else None,
                         'log': logs.get(p.pid, [])[-6:], 'step': steps.get(p.pid),
                         'season': {'g': len(logs.get(p.pid, [])), 'td': int(sum(x[7] for x in logs.get(p.pid, [])))}})
 
     # results for settling bets: every player-week this season (played or not, with TDs)
     res = {}
-    for pid, g in cs.groupby('pid'):
-        res[pid] = {int(r.week): int(r.td) if r.played else -1 for r in g.itertuples()}
+    recent = set(sorted(cs.week.unique())[-3:])
+    for pid, g in cs[cs.week.isin(recent)].groupby('pid'):
+        res[pid] = {int(r.week): ([int(r.td), int(r.rec), int(r.recyd), int(r.rushyd), int(r.car), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush)] if r.played else -1) for r in g.itertuples()}
     done_weeks = sorted(int(w) for w in gs[gs.home_score.notna()].week.unique())
 
     out = {'built_utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'season': S, 'week': wk, 'weeks': weeks,
@@ -376,7 +471,8 @@ def main():
            'games': [{'id': g.game_id, 'home': g.home_team, 'away': g.away_team, 'homeName': TEAMS.get(g.home_team), 'awayName': TEAMS.get(g.away_team),
                       'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1), 'ev': ev_by_game.get(g.game_id)}
                      for g in week_games.sort_values('ko_utc').itertuples()],
-           'players': players, 'results': res,
+           'players': players, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
+           'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
            'model': {'fit_rows': int(len(hist)), 'note': 'Anytime TD chance from share of team carries, targets, red zone and goal line chances, snaps and recent TDs, scaled by the game total and spread.'}}
     os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)
     with open(os.path.join(ROOT, 'data', 'nfl', 'week.json'), 'w') as f:
