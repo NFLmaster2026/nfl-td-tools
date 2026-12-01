@@ -196,7 +196,7 @@
     return s;
   };
   const move = x => { if (!x.open || !x.a) return '<span class=nd>-</span>'; const d = x.a - x.open; const c = Math.abs(d) < .01 ? '' : d < 0 ? 'dn' : 'up'; return `<span class="mv ${c}">${dec(x.open)} &rarr; ${dec(x.a)}</span><div class=sub>${ago(x.openAt)}</div>`; };
-  const glast = p => (p.log || []).slice(-4).map(l => `<div class=gl>wk${String(l[0]).padStart(2)} ${String(l[2]).padStart(3)}% ${String(l[3]).padStart(2)}c ${String(l[4]).padStart(2)}t ${String(l[5]).padStart(2)}rz ${l[7] ? '<b style=color:#3fb950>' + l[7] + 'TD</b>' : ''}</div>`).join('');
+  const glast = p => (p.log || []).slice(-4).reverse().map(l => `<div class=gl>wk${String(l[0]).padStart(2)} ${String(l[2]).padStart(3)}% ${String(l[3]).padStart(2)}c ${String(l[4]).padStart(2)}t ${String(l[5]).padStart(2)}rz ${l[7] ? '<b style=color:#3fb950>' + l[7] + 'TD</b>' : ''}</div>`).join('');
   const gameName = g => g ? `${g.away} @ ${g.home}` : '';
   const filt = (arr) => arr.filter(x => {
     if (ST.game !== 'ALL' && x.p.g !== ST.game) return false;
@@ -246,7 +246,7 @@ ${open ? '<div style=margin-top:8px>' + detail(x) + '</div>' : `<div style=margi
 <td>${pr(1 / x.pp)}<div class=sub>${Math.round(x.pp * 100)}%${x.proj ? ' (was ' + dec(1 / p.p) + ')' : ''}</div></td><td>${pr(x.a)}</td><td>${badge(x.edge)}</td><td>${move(x)}</td><td>${x.f ? pr(x.f) : '<span class=nd>-</span>'}</td>
 <td>${glast(p)}</td><td>${p.season.td}<span class=sub> in ${p.season.g}</span></td></tr>` + (open ? `<tr class=det><td colspan=10>${detail(x)}</td></tr>` : '');
   }
-  const HEAD = '<tr><th></th><th></th><th>Player</th><th>Fair</th><th>bet365</th><th>Value</th><th>Opened &rarr; now</th><th>1st TD</th><th>Last 4 games (snaps, carries, targets, red zone)</th><th>Season TDs</th></tr>';
+  const HEAD = '<tr><th></th><th></th><th>Player</th><th>Fair</th><th>bet365</th><th>Value</th><th>Opened &rarr; now</th><th>1st TD</th><th>Last 4 games, newest first (snaps, carries, targets, red zone)</th><th>Season TDs</th></tr>';
   const listHTML = arr => MOBILE ? arr.map(x => rowHTML(x, OPEN === x.key)).join('') : `<table>${HEAD}${arr.map(x => rowHTML(x, OPEN === x.key)).join('')}</table>`;
 
   // ---------- views ----------
@@ -269,7 +269,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     return filters(true) + `<div class=note>Every player bet365 prices, best value first. Value = how much bigger bet365's price is than the fair price. ${priced} players priced. Click a player for his numbers.</div>` + listHTML(arr) +
       (arr.length ? '' : '<div class=note>Nothing matches these filters.</div>');
   }
-  const hits = x => { const v = x.vals.filter(Boolean).slice(-6); if (!v.length) return '<span class=nd>no games</span>'; const n = v.filter(a => a[1] > x.line).length; return v.map(a => `<span class="hit ${a[1] > x.line ? 'y' : 'n'}" title="week ${a[0]}">${a[1]}</span>`).join('') + `<div class=sub>${n} of ${v.length} over ${x.line}</div>`; };
+  const hits = x => { const v = x.vals.filter(Boolean).slice(-6).reverse(); if (!v.length) return '<span class=nd>no games</span>'; const n = v.filter(a => a[1] > x.line).length, n2 = v.slice(0, 2).filter(a => a[1] > x.line).length; return v.map(a => `<span class="hit ${a[1] > x.line ? 'y' : 'n'}"><span class=sub>wk${a[0]}</span> ${a[1]}</span>`).join('') + `<div class=sub>Newest first. Last 2: ${n2} of ${Math.min(2, v.length)} over. Last ${v.length}: ${n} over ${x.line}</div>`; };
   const fairp = p => p ? pr(1 / p) : '<span class=nd>-</span>';
   const pmove = x => { if (!x.op) return '<span class=nd>-</span>'; const [l, o, u, at] = x.op; const lc = x.line > l ? 'up' : x.line < l ? 'dn' : ''; return `<span class="mv ${lc}">${l} &rarr; ${x.line}</span><div class=sub>${o ? dec(o) : '-'}/${u ? dec(u) : '-'} then &middot; ${ago(at)}</div>`; };
   function propRow(x) {
@@ -300,10 +300,10 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
       if (ST.stepOnly && x.step !== 'injury') return false;
       return true;
     }).sort((a, b) => Math.abs(b.mv) - Math.abs(a.mv) || new Date(a.g.ko) - new Date(b.g.ko) || (b.mean ?? 0) - (a.mean ?? 0));
-    h += `<div class=note>bet365's ${esc(ST.mk)} lines, biggest line moves first. Under each line is the player's average over his recent full games, and the coloured numbers are his last games: green beat the line, red didn't. There are no fair prices here on purpose: tested against 12,630 of this season's bet365 prop lines, a stats model was clearly less accurate than bet365 and its "value" picks lost money. Use this tab for line moves, form and step-ups, and your own judgement. bet365 adds most of these markets a day or two before each game.</div>`;
+    h += `<div class=note>bet365's ${esc(ST.mk)} lines, biggest line moves first. Under each line is the player's average over his recent full games, and the coloured numbers are his last games, newest first: green beat the line, red didn't. There are no fair prices here on purpose: tested against 12,630 of this season's bet365 prop lines, a stats model was clearly less accurate than bet365 and its "value" picks lost money. Use this tab for line moves, form and step-ups, and your own judgement. bet365 adds most of these markets a day or two before each game.</div>`;
     if (!mks.length) return h + '<div class=note>bet365 hasn\'t priced any player markets apart from touchdowns for these games yet. Check back nearer the games.</div>';
     if (!arr.length) return h + '<div class=note>Nothing matches these filters.</div>';
-    return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
+    return h + (MOBILE ? arr.map(propRow).join('') : `<table><tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games, newest first</th><th>Save</th></tr>${arr.map(propRow).join('')}</table>`);
   }
   function viewSteps() {
     let arr = filt(Object.values(P)).filter(x => x.step);
