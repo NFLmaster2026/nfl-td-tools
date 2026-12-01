@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 KEY = os.environ.get('ODDS_API_KEY', '').strip()
 BASE = 'https://api.odds-api.io/v3/'
 BOOK = 'Bet365'
+SAFE_LEFT = 2500  # never run if fewer than this many requests are left in the hour
 KEEP = {'ML', 'Spread', 'Totals', 'Player Props', 'Player Tackles'}
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.path.join(ROOT, 'data', 'prices', 'latest.json')
@@ -23,7 +24,16 @@ def get(path, **params):
     for attempt in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'nfl-td-tools'}), timeout=60) as r:
+                for h, v in r.headers.items():
+                    if 'remaining' in h.lower():
+                        try:
+                            if int(float(v)) < SAFE_LEFT:
+                                sys.exit(f'Only {v} requests left this hour, so skipping this run to leave them for the football tool')
+                        except ValueError:
+                            pass
                 return json.loads(r.read().decode())
+        except SystemExit:
+            raise
         except Exception as e:  # retry transient errors
             err = e
             time.sleep(5 * (attempt + 1))
