@@ -302,6 +302,11 @@ def main():
                                        'Full Participation in Practice': 'Full practice'}.get(getattr(r, 'practice_status', None)))
            for r in inj.itertuples()}
     game_week = dict(zip(week_games.game_id, week_games.week.astype(int)))
+    for pid_, st_r in status.items():  # injured reserve on the latest roster counts as ruled out
+        if st_r == 'RES':
+            for w_ in weeks:
+                cur_ = INJ.get((pid_, w_), (None, None, None))
+                INJ[(pid_, w_)] = ('Out', cur_[1] or 'Injured reserve', cur_[2])
     for nm in filter(None, os.environ.get('NFL_FAKE_Q', '').split(',')):  # testing only
         for r in rnow[rnow.full_name == nm].itertuples():
             for w_ in weeks: INJ[(r.gsis_id, w_)] = ('Questionable', 'Test', 'Limited practice')
@@ -314,13 +319,20 @@ def main():
     gp = cur.groupby('pid').agg(n=('played', 'size'), pos=('pos', 'last'), name=('name', 'last'), lteam=('team', 'last')).reset_index()
     gp['team'] = gp.pid.map(teamnow).fillna(gp.lteam)
     syn = []
+    team_last_week = cur.groupby('team').week.max().to_dict()
     for g in week_games.itertuples():
         for side, team, opp in (('home', g.home_team, g.away_team), ('away', g.away_team, g.home_team)):
             ip = g.total_line / 2 + (g.spread_line / 2 if side == 'home' else -g.spread_line / 2)
             if ip != ip: ip = 22.0
             for p in gp[gp.team == team].itertuples():
-                if status.get(p.pid, 'ACT') not in ('ACT', 'INA'):
+                stt = status.get(p.pid, 'ACT')
+                if stt not in ('ACT', 'INA', 'RES'):
                     continue
+                if stt == 'RES':
+                    # only players put on injured reserve since their team's last game (newly ruled out)
+                    lastw = cur[(cur.pid == p.pid)].week.max()
+                    if lastw != team_last_week.get(team):
+                        continue
                 syn.append({'pid': p.pid, 'season': S, 'week': int(g.week), 'game_id': g.game_id, 'team': team, 'opp': opp,
                             'is_home': int(side == 'home'), 'pos': p.pos, 'name': p.name, 'ipts': ip, 'played': 0, 'td': 0,
                             'key': S * 100 + int(g.week), 'syn': 1, **{c: 0 for c in SH + ['snp', 'car'] + STATS}})
@@ -570,7 +582,7 @@ def main():
                      for g in week_games.sort_values('ko_utc').itertuples()],
            'players': players, 'news': news, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
            'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
-           'model': {'fit_rows': int(len(hist)), 'note': 'Anytime TD chance from share of team carries, targets, red zone and goal line chances, snaps and recent TDs, scaled by the game total and spread.'}}
+           'model': {'fit_rows': int(len(hist)), 'note': 'his share of his team\'s carries, targets, red zone and goal line chances and his snaps over recent games (not his past touchdowns), scaled by how many points his team is expected to score.'}}
     os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)
     with open(os.path.join(ROOT, 'data', 'nfl', 'week.json'), 'w') as f:
         json.dump(out, f, separators=(',', ':'))
