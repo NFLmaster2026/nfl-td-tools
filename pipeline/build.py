@@ -362,7 +362,9 @@ def main():
         logs[pid] = [[int(r.week), r.opp, int(round(r.snp * 100)), int(r.car), int(r.tgt), int(r.rzcar + r.rztgt), int(r.glcar + r.i10tgt), int(r.td),
                       int(round(r.s_car * 100)), int(round(r.s_tgt * 100)),
                       int(round(100 * (r.car + r.tgt) / max(1, (r.T_car or 0) + (r.T_tgt or 0)))),
-                      int(r.rec), int(r.recyd), int(r.rushyd), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush)] for r in g.sort_values('week').itertuples()]
+                      int(r.rec), int(r.recyd), int(r.rushyd), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush),
+                      int(round(100 * (r.rzcar + r.rztgt) / max(1, (r.T_rzcar or 0) + (r.T_rztgt or 0)))),
+                      int(round(100 * (r.glcar + r.i10tgt) / max(1, (r.T_glcar or 0) + (r.T_i10tgt or 0))))] for r in g.sort_values('week').itertuples()]
 
     # ---------------- injury step-ups
     def per_game(rows):
@@ -545,6 +547,24 @@ def main():
             return {'snp': [round(sb), round(sa)], 'touch': [round(cb, 1), round(ca, 1)], 'rz': [round(zb, 1), round(za, 1)]}
         return None
 
+    # ---------------- first touchdown: his share of every touchdown expected in the game
+    # P(first) = his expected TDs / all expected TDs in the game (plus 0.15 for defence, kick
+    # returns and players not priced) x P(the game has a touchdown). Tested on 2026: expected
+    # 156.8 first scorers among priced players against 157 actual.
+    lam_eff = {}
+    for i, r in up.iterrows():
+        st_ = INJ.get((r.pid, game_week[r.game_id]), (None, None, None))[0]
+        if st_ in ('Out',): continue
+        pe = boost[i]['p'] if i in boost else r.p
+        lam_eff[i] = -np.log(max(1e-6, 1 - pe))
+    game_lam = {}
+    for i, l in lam_eff.items():
+        game_lam[up.at[i, 'game_id']] = game_lam.get(up.at[i, 'game_id'], 0) + l
+    def p_first(i):
+        if i not in lam_eff: return None
+        G = game_lam[up.at[i, 'game_id']] + 0.15
+        return r1(lam_eff[i] / G * (1 - np.exp(-G)), 4)
+
     players = []
     for p in up.sort_values(['game_id', 'team', 'p'], ascending=[True, True, False]).itertuples():
         names = {k[1] for k in opening if k[0] == p.game_id}
@@ -561,7 +581,7 @@ def main():
         missed_last = bool(tw) and (not L or L[-1][0] != max(tw))
         th_ = team_hist.get(p.pid, [])
         prev_team = next((x for x in reversed(th_) if x != p.team), None) if th_ and th_[-1] != p.team or len(set(th_)) > 1 else None
-        players.append({'id': p.pid, 'ml': missed_last, 'pb': boost.get(p.Index), 'pw': watch.get(p.Index), 'prac': prac, 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
+        players.append({'id': p.pid, 'pf': p_first(p.Index), 'ml': missed_last, 'pb': boost.get(p.Index), 'pw': watch.get(p.Index), 'prac': prac, 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
                         'p': r1(p.p, 4), 'inj': st, 'injw': injury,
                         'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'), 'm': prop_out(p.Index),
                         'op': opening_props.get((p.game_id, bk)) if bk else None,
@@ -584,6 +604,17 @@ def main():
            'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
            'model': {'fit_rows': int(len(hist)), 'note': 'his share of his team\'s carries, targets, red zone and goal line chances and his snaps over recent games (not his past touchdowns), scaled by how many points his team is expected to score.'}}
     os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)
+    # bet365 kick-off prices for games played in the last 3 weeks (the last price the recorder saw)
+    closing = {}
+    if ch is not None and len(ch):
+        past = ch[(ch.ko < pd.Timestamp(now)) & (ch.ko > pd.Timestamp(now) - pd.Timedelta(days=21)) & (ch.market == 'Player Props')]
+        past = past[pd.to_datetime(past.seen_utc, utc=True) <= past.ko]
+        for (evid, lab, line), grp in past.groupby(['event_id', 'label', 'line']):
+            last = grp.sort_values('seen_utc').iloc[-1]
+            closing.setdefault(str(evid), {})[f'{lab}|{float(line):g}'] = [r1(float(last.price), 2) if last.price == last.price else None,
+                                                                   r1(float(last.under), 2) if isinstance(last.under, str) else None]
+    with open(os.path.join(ROOT, 'data', 'nfl', 'closing.json'), 'w') as f:
+        json.dump({'built_utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'ev': closing}, f, separators=(',', ':'))
     with open(os.path.join(ROOT, 'data', 'nfl', 'week.json'), 'w') as f:
         json.dump(out, f, separators=(',', ':'))
     print(f'wrote week {wk}: {len(out["games"])} games, {len(players)} players, {sum(1 for x in players if x["step"])} step-ups, '
