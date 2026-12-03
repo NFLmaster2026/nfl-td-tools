@@ -176,7 +176,8 @@
       const stillOut = step === 'injury' && mates.length && mates.every(m => /Out|Injured reserve|Doubtful/.test(m.this_week));
       const mayReturn = step === 'injury' && mates.some(m => /Questionable|Playing|practice/i.test(m.this_week));
       const hot = edge != null && edge > 0 && (proj || step === 'injury') && !p.ml && p.inj !== 'Out';
-      P[key] = {nm, p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd && !p.ml, g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      const drift = a && p.oa ? a / p.oa[0] : null;
+      P[key] = {nm, drift, p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd && !p.ml && !(a && p.oa && a / p.oa[0] >= 1.4), g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
       for (const mk of Object.keys(D.markets)) {
         const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
         const mean = p.m ? p.m[mk] : null;
@@ -210,6 +211,8 @@
     if (x.standout) s += `<span class="tag so">&#9733; STAND-OUT</span>`;
     if (x.proj) s += `<span class="tag lg">PROJECTED STEP-UP</span>`;
     if (p.pw) s += `<span class="tag wt">WATCH: if ${esc(p.pw.out.join(' & '))} ${p.pw.out.length > 1 ? 'sit' : 'sits'}, fair ${dec(1 / p.pw.p)}${x.wedge != null ? ' (' + (x.wedge >= 0 ? '+' : '') + Math.round(x.wedge * 100) + '%)' : ''}</span>`;
+    if (x.drift != null && x.drift >= 1.4) s += '<span class="tag ij">DRIFTED: check team news</span>';
+    else if (x.drift != null && x.drift <= 0.75) s += '<span class="tag ok">STEAMED</span>';
     if (x.stillOut) s += '<span class="tag ok">STARTER STILL OUT</span>';
     if (x.mayReturn) s += '<span class="tag ij">STARTER MAY RETURN</span>';
     if (x.step === 'injury') s += x.fresh ? '<span class="tag su">NEW STEP-UP</span>' : '<span class="tag su">STEP-UP</span>';
@@ -439,6 +442,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
 <li><b>1st TD</b> shows bet365's first touchdown scorer price only. Tested on this season's games, bet365's first TD prices carry a huge margin (backing every player lost 32%), and even a well-calibrated model's "value" picks lost 40% or more, so there are no fair prices or value badges for it.</li>
+<li><b>DRIFTED: check team news</b>: bet365's price has lengthened by 40% or more since it opened. That usually means news, such as an injured starter returning, so a big value badge on a drifter is often a trap. Drifters are never stand-outs. <b>STEAMED</b>: the price has shortened by a quarter or more, so the market agrees with something.</li>
 <li><b>Share of team chances</b>: his share of his team's red zone touches (carries and targets in the last 20 yards) and goal line touches (carries inside the 5, targets inside the 10), averaged over his last 4 games. These are the real scoring chances.</li>
 <li><b>UNDER LEAN</b> on player props: the line is 10%+ above his last 6 games' average. Unders like this made +6.7% over 2,191 of this season's bet365 lines.</li>
 <li><b>Kick-off price</b> on My bets and Results: bet365's last price before the game, from the recorder. If you're regularly beating it, you're finding value.</li>
