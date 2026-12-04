@@ -644,6 +644,31 @@ def main():
                         'log': logs.get(p.pid, [])[-6:], 'step': steps.get(p.pid),
                         'season': {'g': len(logs.get(p.pid, [])), 'td': int(sum(x[7] for x in logs.get(p.pid, [])))}})
 
+    # starter back: a fit starter who missed recent games returns, so the backup who covered for him loses his role
+    from collections import defaultdict
+    grp = defaultdict(list)
+    for x in players: grp[(x['g'], x['t'], x['pos'])].append(x)
+    for xs in grp.values():
+        for S in xs:
+            L = S['log']
+            if not S['ml'] or S['inj'] in ('Out', 'Doubtful') or not L: continue
+            # only when the depth chart has him back as a starter (rules out benched players)
+            if not S['dc'] or S['dc'][1] is None or S['dc'][1] > {'QB': 1, 'RB': 1, 'WR': 3, 'TE': 1}.get(S['pos'], 1): continue
+            last_w = L[-1][0]
+            pre = [r[2] for r in L if r[0] <= last_w][-4:]
+            if not pre or sum(pre) / len(pre) < 50: continue
+            away = [w for w in team_games.get(S['t'], []) if w > last_w]
+            if not away: continue
+            S['rt'] = len(away)
+            for X in xs:
+                if X is S: continue
+                a = [r[2] for r in X['log'] if r[0] in away]
+                b = [r[2] for r in X['log'] if r[0] <= last_w][-4:]
+                if not a or not b: continue
+                ma, mb = sum(a) / len(a), sum(b) / len(b)
+                if ma - mb >= 20 and ma >= 1.4 * max(mb, 1):
+                    X['sb'] = {'n': S['n'], 'with': round(mb), 'without': round(ma), 'g': len(a)}
+
     # results for settling bets: every player-week this season (played or not, with TDs)
     res = {}
     recent = set(sorted(cs.week.unique())[-3:])

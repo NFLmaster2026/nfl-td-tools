@@ -175,9 +175,9 @@
       const mates = (p.step && p.step.mates) || [];
       const stillOut = step === 'injury' && mates.length && mates.every(m => /Out|Injured reserve|Doubtful/.test(m.this_week));
       const mayReturn = step === 'injury' && mates.some(m => /Questionable|Playing|practice/i.test(m.this_week));
-      const hot = edge != null && edge > 0 && (proj || step === 'injury') && !p.ml && p.inj !== 'Out';
+      const hot = edge != null && edge > 0 && (proj || step === 'injury') && !p.ml && p.inj !== 'Out' && !p.sb;
       const drift = a && p.oa ? a / p.oa[0] : null;
-      P[key] = {nm, drift, p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.rd && !p.ml && !(a && p.oa && a / p.oa[0] >= 1.4), g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
+      P[key] = {nm, drift, p, pp, proj, wedge, stillOut, mayReturn, standout: proj && edge != null && edge >= .1 && !p.sb && !p.rd && !p.ml && !(a && p.oa && a / p.oa[0] >= 1.4), g, a, f, edge, key, step, hot, fresh, open: p.oa ? p.oa[0] : null, openAt: p.oa ? p.oa[1] : null};
       for (const mk of Object.keys(D.markets)) {
         const b = o[mk]; if (!b || !b.line && b.line !== 0) continue;
         const mean = p.m ? p.m[mk] : null;
@@ -222,6 +222,8 @@
   const badge = e => e == null ? '<span class=nd>no price</span>' : `<span class="vb ${e >= .3 ? 'v3' : e >= .1 ? 'v2' : e >= 0 ? 'v1' : 'v0'}">${e >= 0 ? '+' : ''}${Math.round(e * 100)}%</span>`;
   const tags = x => {
     const p = x.p; let s = dcTag(p);
+    if (p.sb) s += `<span class="tag ij">STARTER BACK: ${esc(p.sb.n)} is fit. Snaps ${p.sb.with}% with him, ${p.sb.without}% without. Fair price too short</span>`;
+    if (p.rt) s += `<span class="tag ok">BACK FROM INJURY: missed ${p.rt} game${p.rt > 1 ? 's' : ''}, fair price too long</span>`;
     if (x.standout) s += `<span class="tag so">&#9733; STAND-OUT</span>`;
     if (x.proj) s += `<span class="tag lg">PROJECTED STEP-UP</span>`;
     if (p.pw) s += `<span class="tag wt">WATCH: if ${esc(p.pw.out.join(' & '))} ${p.pw.out.length > 1 ? 'sit' : 'sits'}, fair ${dec(1 / p.pw.p)}${x.wedge != null ? ' (' + (x.wedge >= 0 ? '+' : '') + Math.round(x.wedge * 100) + '%)' : ''}</span>`;
@@ -236,7 +238,7 @@
     if (p.rd) s += '<span class="tag ij">ROLE DOWN</span>';
     if (p.tc) s += `<span class="tag ru">NEW TEAM (was ${esc(p.tc)})</span>`;
     if (p.inj) s += `<span class="tag ij">${esc(p.inj)}${p.injw ? ' (' + esc(p.injw) + ')' : ''}</span>`;
-    else if (p.ml) s += '<span class="tag ij">Missed last game</span>';
+    else if (p.ml && !p.rt) s += '<span class="tag ij">Missed last game</span>';
     return s;
   };
   const move = x => { if (!x.open || !x.a) return '<span class=nd>-</span>'; const d = x.a - x.open; const c = Math.abs(d) < .01 ? '' : d < 0 ? 'dn' : 'up'; return `<span class="mv ${c}">${dec(x.open)} &rarr; ${dec(x.a)}</span><div class=sub>${ago(x.openAt)}</div>`; };
@@ -321,7 +323,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   }
 
   function viewValue() {
-    let arr = filt(Object.values(P)).filter(x => x.edge != null && x.edge >= +ST.minEdge && (ST.incMissed || !x.p.ml));
+    let arr = filt(Object.values(P)).filter(x => x.edge != null && x.edge >= +ST.minEdge && (ST.incMissed || !x.p.ml || x.p.rt));
     arr.sort((a, b) => b.edge - a.edge);
     const priced = Object.values(P).filter(x => x.a).length;
     const so = Object.values(P).filter(x => x.standout).sort((a, b) => b.edge - a.edge);
@@ -481,6 +483,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Player props</b>: pick a market with the buttons. Each line shows bet365's over and under prices, how the line has moved since it opened, the player's recent average and his last games against the line. Save a bet with the Over or Under star button. There are no fair prices on props, because a stats model tested on this season's bet365 prop lines was clearly worse than bet365.</li>
 <li><b>&#9733; STAND-OUT</b>: a starter who played last week is ruled out or doubtful, and his backup's adjusted fair price beats bet365 by 10% or more (and he played last week, with his role not shrinking). Tested on this season's games at bet365's kick-off prices, bets like this made <b>+14% over 155 bets</b>, with 23 winners. That's promising rather than proven, and nearly all the profit came from prices of 7/1 or bigger. Early prices, before bet365 reacts to the injury report, should be at least as good.</li>
 <li><b>WATCH</b>: the starter is questionable or missing practice. The tag shows the backup's fair price if he sits, so you can move as soon as he's ruled out. <b>STARTER STILL OUT</b> and <b>STARTER MAY RETURN</b> show this week's status of the starter a step-up player replaced.</li>
+<li><b>STARTER BACK</b>: the starter at his position missed recent games and is now fit. This player's recent numbers came while covering, so his fair price is too short and he will likely go back to a smaller role. <b>BACK FROM INJURY</b> marks the returning starter: his fair price counts the missed games as zero, so it is too long.</li>
 <li><b>STEP-UP</b>, <b>PROJECTED STEP-UP</b> and <b>LONG PRICE</b>: see the Step-ups tab.</li>
 <li><b>ROLE DOWN</b>: his snaps or touches have dropped over the last two games, so past touchdowns may flatter him. <b>NEW TEAM</b>: he's changed team this season, so his early numbers were for another side. <b>SMALL SAMPLE</b>: fewer than 6 games this season.</li>
 <li><b>Star</b> saves a bet to My bets with the price at that moment. <b>Tick</b> marks a player as checked. Both stay after refreshes.</li>
