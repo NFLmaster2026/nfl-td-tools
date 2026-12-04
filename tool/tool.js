@@ -207,7 +207,7 @@
   // ---------- helpers ----------
   const badge = e => e == null ? '<span class=nd>no price</span>' : `<span class="vb ${e >= .3 ? 'v3' : e >= .1 ? 'v2' : e >= 0 ? 'v1' : 'v0'}">${e >= 0 ? '+' : ''}${Math.round(e * 100)}%</span>`;
   const tags = x => {
-    const p = x.p; let s = '';
+    const p = x.p; let s = dcTag(p);
     if (x.standout) s += `<span class="tag so">&#9733; STAND-OUT</span>`;
     if (x.proj) s += `<span class="tag lg">PROJECTED STEP-UP</span>`;
     if (p.pw) s += `<span class="tag wt">WATCH: if ${esc(p.pw.out.join(' & '))} ${p.pw.out.length > 1 ? 'sit' : 'sits'}, fair ${dec(1 / p.pw.p)}${x.wedge != null ? ' (' + (x.wedge >= 0 ? '+' : '') + Math.round(x.wedge * 100) + '%)' : ''}</span>`;
@@ -230,6 +230,15 @@
   const shareAvg = (p, i) => { const L = (p.log || []).filter(l => l.length > i).slice(-4); return L.length ? Math.round(L.reduce((s, l) => s + l[i], 0) / L.length) : null; };
   const shares = p => { const rz = shareAvg(p, 21), gl = shareAvg(p, 22); return rz == null ? '<span class=nd>no data</span>' : `<div class=sub>Red zone <b style=color:#e8eaed>${rz}%</b></div><div class=sub>Goal line <b style=color:#e8eaed>${gl}%</b></div>`; };
   const teamPts = x => { const g = x.g; if (!g || g.total == null) return ''; const home = x.p.t === g.home; const v = g.total / 2 + (home ? 1 : -1) * g.spread / 2; return ` &middot; team expected ${v.toFixed(1)} pts`; };
+  const TOPR = {QB: 1, RB: 2, WR: 3, TE: 1};
+  const dcTag = p => {
+    const d = p.dc; if (!d) return '';
+    const [pos, r, pr] = d, top = TOPR[pos] || 1;
+    let t = `<span class="tag" style="background:#1b2229;color:#c5ccd3;border:1px solid #33404c">${pos}${r}</span>`;
+    if (pr && r < pr && r <= top) t += `<span class="tag ok">MOVED UP (was ${pos}${pr})</span>`;
+    else if (pr && r > pr && pr <= top) t += `<span class="tag ij">MOVED DOWN (was ${pos}${pr})</span>`;
+    return t;
+  };
   const gameName = g => g ? `${g.away} @ ${g.home}` : '';
   const filt = (arr) => arr.filter(x => {
     if (ST.game !== 'ALL' && x.p.g !== ST.game) return false;
@@ -254,6 +263,8 @@
       if (s.mates && s.mates.some(m => /Questionable|Playing|Inactive last game/.test(m.this_week))) h += '<div class=note>Careful: the injured player may be back this week, which would shrink this role again. Check the injury report before betting.</div>';
       h += '</div>';
     }
+    const da = D.da && D.da[p.o];
+    if (da && D.dl) h += `<div class=box><h3 style=color:#cfd6dd>${esc(p.o)}'s defence, last ${da.g} games</h3><div class=note>Touchdowns allowed: RBs <b>${da.RB}</b>, WRs <b>${da.WR}</b>, TEs <b>${da.TE}</b>, QBs (running) <b>${da.QB}</b>. League average over 5 games: RBs ${D.dl.RB}, WRs ${D.dl.WR}, TEs ${D.dl.TE}, QBs ${D.dl.QB}. <i style="color:#9aa6b2;font-size:12px;margin:0">Context only: tested, this doesn't improve the fair price once the game's expected points are in, and 5 games is a small sample.</i></div>${p.dc ? `<div class=note>Depth chart (ESPN, ${esc(p.dc[3])}): <b>${esc(p.dc[0])}${p.dc[1]}</b>${p.dc[2] ? ', a week earlier ' + esc(p.dc[0]) + p.dc[2] : ''}. ESPN can be slow to update depth charts for injuries, so trust the injury report and snaps first.</div>` : ''}</div>`;
     h += '<div class=box><h3 style=color:#cfd6dd>Last games</h3><table class=mini><tr><th>Week</th><th>v</th><th>Snaps %</th><th>Carries</th><th>Targets</th><th>Red zone</th><th>Inside 5/10</th><th>Red zone share</th><th>Goal line share</th><th>TDs</th></tr>' +
       (p.log || []).slice().reverse().map(l => `<tr><td>${l[0]}</td><td>${esc(l[1])}</td><td>${l[2]}</td><td>${l[3]}</td><td>${l[4]}</td><td>${l[5]}</td><td>${l[6]}</td><td>${l[21] ?? '-'}%</td><td>${l[22] ?? '-'}%</td><td>${l[7] ? '<b style=color:#3fb950>' + l[7] + '</b>' : 0}</td></tr>`).join('') + '</table>' +
       `<div class=note>Season: ${p.season.td} TDs in ${p.season.g} games. Fair price uses ${esc(D.model.note)}</div></div>`;
@@ -314,12 +325,12 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     const sbtn = (k, side, price) => price ? `<button class="pstar ${ST.stars[k] ? 'on' : ''}" data-pstar="${esc(x.key)}" data-side=${side}>&#9733; ${side === 'over' ? 'Over' : 'Under'}</button>` : '';
 
     if (MOBILE) return `<div class="card ${done ? 'done' : ''}"><div class=crow><div class=sub>${esc(gameName(x.g))} &middot; ${x.g ? ko(x.g.ko) : ''}</div><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></div>
-<div class=pn>${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${x.ulean ? '<span class="tag ok">UNDER LEAN</span>' : ''}${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}</div>
+<div class=pn>${esc(p.n)} <span class=sub>${p.pos} ${p.t}</span>${dcTag(p)}${x.ulean ? '<span class="tag ok">UNDER LEAN</span>' : ''}${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}</div>
 <div class=pbx><div><span>Line</span><b>${x.line}</b><div class=sub>last 3 avg ${x.a3 != null ? x.a3.toFixed(1) : '-'}</div></div><div><span>Over</span>${pr(x.over)}</div><div><span>Under</span>${pr(x.under)}</div></div>
 <div class=crow><div></div><div>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</div></div>
 <div style=margin-top:6px>${hits(x)}</div><div class=sub style=margin-top:4px>Opened: ${pmove(x)}</div></div>`;
     return `<tr class="${done ? 'done' : ''}"><td><button class="tick ${done ? 'on' : ''}" data-done="${esc(x.key)}">&#10003;</button></td>
-<td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${x.ulean ? '<span class="tag ok">UNDER LEAN</span>' : ''}${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}${p.inj ? '<span class="tag ij">' + esc(p.inj) + '</span>' : ''}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
+<td><span class=pn>${esc(p.n)}</span> <span class=sub>${p.pos}</span>${dcTag(p)}${x.ulean ? '<span class="tag ok">UNDER LEAN</span>' : ''}${x.step === 'injury' ? '<span class="tag su">' + (x.fresh ? 'NEW STEP-UP' : 'STEP-UP') + '</span>' : ''}${p.inj ? '<span class="tag ij">' + esc(p.inj) + '</span>' : ''}<div class=sub>${esc(p.t)} v ${esc(p.o)} &middot; ${x.g ? ko(x.g.ko) : ''}</div></td>
 <td><b>${x.line}</b><div class=sub>last 3 avg ${x.a3 != null ? x.a3.toFixed(1) : '-'}</div><div class=sub>last 6 avg ${x.a6 != null ? x.a6.toFixed(1) : '-'}</div></td>
 <td>${pr(x.over)}</td><td>${pr(x.under)}</td><td>${pmove(x)}</td><td>${hits(x)}</td><td style=white-space:nowrap>${sbtn(ko_, 'over', x.over)}${sbtn(ku, 'under', x.under)}</td></tr>`;
   }
@@ -442,6 +453,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
 <li><b>Value</b> compares bet365's price with fair. +30% means bet365 pays 30% more than the fair price. Green from +10%, bright green from +30%.</li>
 <li><b>Opened &rarr; now</b> is bet365's first price, from the hourly recorder, against its price now. If step-up players keep shortening from their opening price, the early price was value.</li>
 <li><b>1st TD</b> shows bet365's first touchdown scorer price only. Tested on this season's games, bet365's first TD prices carry a huge margin (backing every player lost 32%), and even a well-calibrated model's "value" picks lost 40% or more, so there are no fair prices or value badges for it.</li>
+<li><b>RB1, WR3 and so on</b>: his place on the team's depth chart (from ESPN, updated daily). <b>MOVED UP</b> or <b>MOVED DOWN</b> shows when he's moved into or out of a key spot (QB1, RB1 or RB2, WR1 to WR3, TE1) since a week ago. ESPN can be slow to reflect injuries, so trust the injury report and snaps first.</li>
 <li><b>DRIFTED: check team news</b>: bet365's price has lengthened by 40% or more since it opened. That usually means news, such as an injured starter returning, so a big value badge on a drifter is often a trap. Drifters are never stand-outs. <b>STEAMED</b>: the price has shortened by a quarter or more, so the market agrees with something.</li>
 <li><b>Share of team chances</b>: his share of his team's red zone touches (carries and targets in the last 20 yards) and goal line touches (carries inside the 5, targets inside the 10), averaged over his last 4 games. These are the real scoring chances.</li>
 <li><b>UNDER LEAN</b> on player props: the line is 10%+ above his last 6 games' average. Unders like this made +6.7% over 2,191 of this season's bet365 lines.</li>

@@ -71,6 +71,10 @@ def files(season):
         out[('snaps', y)] = fetch(f'{REL}snap_counts/snap_counts_{y}.csv', f'snap_counts_{y}.csv', cur)
         out[('roster', y)] = fetch(f'{REL}weekly_rosters/roster_weekly_{y}.csv', f'roster_weekly_{y}.csv', cur)
     out['injuries'] = fetch(f'{REL}injuries/injuries_{season}.csv', f'injuries_{season}.csv')
+    try:
+        out['depth'] = fetch(f'{REL}depth_charts/depth_charts_{season}.csv', f'depth_charts_{season}.csv')
+    except Exception as e:
+        print('no depth chart:', e); out['depth'] = None
     return out
 
 
@@ -565,6 +569,32 @@ def main():
         G = game_lam[up.at[i, 'game_id']] + 0.15
         return r1(lam_eff[i] / G * (1 - np.exp(-G)), 4)
 
+    # ---------------- depth chart (ESPN via nflverse): position and rank now, and a week ago
+    DC = {}
+    if F.get('depth') and os.path.exists(F['depth']):
+        dc = pd.read_csv(F['depth'], usecols=['dt', 'team', 'gsis_id', 'pos_abb', 'pos_rank', 'pos_grp'], low_memory=False)
+        dc = dc[dc.pos_abb.isin(['QB', 'RB', 'WR', 'TE']) & (dc.pos_grp != 'Special Teams') & dc.gsis_id.notna()]
+        dc['ts'] = pd.to_datetime(dc.dt, utc=True)
+        for team, g in dc.groupby('team'):
+            latest = g.ts.max()
+            prev_ts = g.ts[g.ts <= latest - pd.Timedelta(days=6)]
+            now_ = g[g.ts == latest].groupby('gsis_id').agg(pos=('pos_abb', 'first'), rank=('pos_rank', 'min'))
+            prev = g[g.ts == prev_ts.max()].groupby('gsis_id').agg(pos=('pos_abb', 'first'), rank=('pos_rank', 'min')) if len(prev_ts) else None
+            for pid_, r in now_.iterrows():
+                pr = int(prev.at[pid_, 'rank']) if prev is not None and pid_ in prev.index and prev.at[pid_, 'pos'] == r.pos else None
+                DC[pid_] = [r.pos, int(r['rank']), pr, latest.strftime('%Y-%m-%d')]
+
+    # ---------------- context only: touchdowns each defence allowed to each position, last 5 games
+    # (tested: once the game total is in the price, this adds nothing, so it's shown but not used)
+    DA = {}
+    dg = cs[cs.played == 1].groupby(['opp', 'week', 'pos']).td.sum().unstack('pos').fillna(0)
+    for team, g in dg.groupby(level=0):
+        g = g.sort_index(level=1).tail(5)
+        DA[team] = {pos: int(g[pos].sum()) if pos in g else 0 for pos in POS}
+        DA[team]['g'] = int(len(g))
+    ng = cs[cs.played == 1].groupby(['opp', 'week']).ngroups
+    DL = {pos: r1(cs[(cs.played == 1) & (cs.pos == pos)].td.sum() / max(1, ng) * 5, 1) for pos in POS}
+
     players = []
     for p in up.sort_values(['game_id', 'team', 'p'], ascending=[True, True, False]).itertuples():
         names = {k[1] for k in opening if k[0] == p.game_id}
@@ -581,7 +611,7 @@ def main():
         missed_last = bool(tw) and (not L or L[-1][0] != max(tw))
         th_ = team_hist.get(p.pid, [])
         prev_team = next((x for x in reversed(th_) if x != p.team), None) if th_ and th_[-1] != p.team or len(set(th_)) > 1 else None
-        players.append({'id': p.pid, 'pf': p_first(p.Index), 'ml': missed_last, 'pb': boost.get(p.Index), 'pw': watch.get(p.Index), 'prac': prac, 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
+        players.append({'id': p.pid, 'dc': DC.get(p.pid), 'pf': p_first(p.Index), 'ml': missed_last, 'pb': boost.get(p.Index), 'pw': watch.get(p.Index), 'prac': prac, 'rd': role_down(L), 'tc': prev_team, 'n': p.name, 'bk': bk, 'g': p.game_id, 't': p.team, 'o': p.opp, 'pos': p.pos,
                         'p': r1(p.p, 4), 'inj': st, 'injw': injury,
                         'oa': o.get('Anytime TD'), 'of': o.get('First TD Scorer'), 'm': prop_out(p.Index),
                         'op': opening_props.get((p.game_id, bk)) if bk else None,
@@ -600,7 +630,7 @@ def main():
            'games': [{'id': g.game_id, 'home': g.home_team, 'away': g.away_team, 'homeName': TEAMS.get(g.home_team), 'awayName': TEAMS.get(g.away_team),
                       'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1) if g.total_line == g.total_line else None, 'ev': ev_by_game.get(g.game_id)}
                      for g in week_games.sort_values('ko_utc').itertuples()],
-           'players': players, 'news': news, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
+           'players': players, 'news': news, 'da': DA, 'dl': DL, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
            'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
            'model': {'fit_rows': int(len(hist)), 'note': 'his share of his team\'s carries, targets, red zone and goal line chances and his snaps over recent games (not his past touchdowns), scaled by how many points his team is expected to score.'}}
     os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)
