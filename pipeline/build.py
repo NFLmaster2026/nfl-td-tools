@@ -16,12 +16,12 @@ DATA = os.environ.get('NFL_DATA_DIR', '/tmp/nflverse')
 REL = 'https://github.com/nflverse/nflverse-data/releases/download/'
 GAMES_URL = 'https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv'
 POS = ['RB', 'WR', 'TE', 'QB']
-STATS = ['rec', 'recyd', 'lrec', 'rushyd', 'lrush', 'pyd', 'cmp', 'att', 'ptd', 'pint']
+STATS = ['rec', 'recyd', 'lrec', 'rushyd', 'lrush', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lpass']
 # bet365 market name -> how to get the player's number for a game
 MARKETS = {'Receptions': ['rec'], 'Receiving Yards': ['recyd'], 'Rushing Yards': ['rushyd'], 'Rush Attempts': ['car'],
            'Rushing + Receiving Yards': ['rushyd', 'recyd'], 'Passing Yards': ['pyd'], 'Completions': ['cmp'],
            'Passing Attempts': ['att'], 'TD Passes': ['ptd'], 'Interceptions': ['pint'], 'Longest Reception': ['lrec'],
-           'Longest Rush': ['lrush'], 'Passing + Rushing Yards': ['pyd', 'rushyd']}
+           'Longest Rush': ['lrush'], 'Passing + Rushing Yards': ['pyd', 'rushyd'], 'Longest Pass Completion': ['lpass']}
 POISSON = {'TD Passes', 'Interceptions'}
 SH = ['s_car', 's_rzcar', 's_glcar', 's_tgt', 's_rztgt', 's_i10tgt']
 # recent touchdowns are left out on purpose: tested, they add nothing once chances are in, and they
@@ -70,6 +70,10 @@ def files(season):
         out[('pbp', y)] = fetch(f'{REL}pbp/play_by_play_{y}.csv.gz', f'play_by_play_{y}.csv.gz', cur)
         out[('snaps', y)] = fetch(f'{REL}snap_counts/snap_counts_{y}.csv', f'snap_counts_{y}.csv', cur)
         out[('roster', y)] = fetch(f'{REL}weekly_rosters/roster_weekly_{y}.csv', f'roster_weekly_{y}.csv', cur)
+    try:
+        out['pstats'] = fetch(f'{REL}stats_player/stats_player_week_{season}.csv', f'stats_player_week_{season}.csv')
+    except Exception as e:
+        print('no player stats:', e); out['pstats'] = None
     out['injuries'] = fetch(f'{REL}injuries/injuries_{season}.csv', f'injuries_{season}.csv')
     try:
         out['depth'] = fetch(f'{REL}depth_charts/depth_charts_{season}.csv', f'depth_charts_{season}.csv')
@@ -111,7 +115,8 @@ def season_table(y, F):
         agg(ru, 'rusher_player_id', 'rushing_yards', 'sum', 'rushyd'), agg(ru, 'rusher_player_id', 'rushing_yards', 'max', 'lrush'),
         agg(pas, 'passer_player_id', 'passing_yards', 'sum', 'pyd'), agg(pas, 'passer_player_id', 'complete_pass', 'sum', 'cmp'),
         pas.groupby(['game_id', 'posteam', 'passer_player_id']).size().rename('att').rename_axis(['game_id', 'team', 'pid']),
-        agg(pas, 'passer_player_id', 'pass_touchdown', 'sum', 'ptd'), agg(pas, 'passer_player_id', 'interception', 'sum', 'pint')], axis=1).reset_index()
+        agg(pas, 'passer_player_id', 'pass_touchdown', 'sum', 'ptd'), agg(pas, 'passer_player_id', 'interception', 'sum', 'pint'),
+        agg(pas[pas.complete_pass == 1], 'passer_player_id', 'passing_yards', 'max', 'lpass')], axis=1).reset_index()
     tds = p[(p.touchdown == 1) & p.td_player_id.notna()].groupby(['game_id', 'td_player_id']).size().rename('td').reset_index()
     pg = pg.merge(extra, on=['game_id', 'team', 'pid'], how='outer')
     pg = pg.merge(tds.rename(columns={'td_player_id': 'pid'}), on=['game_id', 'pid'], how='outer')
@@ -368,7 +373,7 @@ def main():
                       int(round(100 * (r.car + r.tgt) / max(1, (r.T_car or 0) + (r.T_tgt or 0)))),
                       int(r.rec), int(r.recyd), int(r.rushyd), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush),
                       int(round(100 * (r.rzcar + r.rztgt) / max(1, (r.T_rzcar or 0) + (r.T_rztgt or 0)))),
-                      int(round(100 * (r.glcar + r.i10tgt) / max(1, (r.T_glcar or 0) + (r.T_i10tgt or 0))))] for r in g.sort_values('week').itertuples()]
+                      int(round(100 * (r.glcar + r.i10tgt) / max(1, (r.T_glcar or 0) + (r.T_i10tgt or 0)))), int(r.lpass)] for r in g.sort_values('week').itertuples()]
 
     # ---------------- injury step-ups
     def per_game(rows):
@@ -595,6 +600,27 @@ def main():
     ng = cs[cs.played == 1].groupby(['opp', 'week']).ngroups
     DL = {pos: r1(cs[(cs.played == 1) & (cs.pos == pos)].td.sum() / max(1, ng) * 5, 1) for pos in POS}
 
+    # ---------------- kickers: kicking points (3 per field goal, 1 per extra point), from nflverse
+    kickers, kres = [], {}
+    if F.get('pstats') and os.path.exists(F['pstats']):
+        ks = pd.read_csv(F['pstats'], low_memory=False, usecols=['player_id', 'player_display_name', 'position', 'season_type', 'team', 'week', 'fg_made', 'pat_made', 'fg_att', 'pat_att'])
+        ks = ks[(ks.position == 'K') & ks.season_type.isin(['REG', 'POST'])].copy()
+        ks['kp'] = 3 * ks.fg_made.fillna(0) + ks.pat_made.fillna(0)
+        recent_k = set(sorted(ks.week.unique())[-3:])
+        for pid_, g in ks[ks.week.isin(recent_k)].groupby('player_id'):
+            kres[pid_] = {int(r.week): int(r.kp) for r in g.itertuples()}
+        for g in week_games.itertuples():
+            for team, opp in ((g.home_team, g.away_team), (g.away_team, g.home_team)):
+                tk = ks[ks.team == team]
+                if tk.empty: continue
+                # the kicker who actually took the team's kicks most recently (not a kick-off specialist)
+                kicks = tk[(tk.fg_att.fillna(0) + tk.pat_att.fillna(0)) > 0]
+                if kicks.empty: continue
+                kid = kicks.sort_values('week').player_id.iloc[-1]
+                kg = tk[(tk.player_id == kid) & ((tk.fg_att.fillna(0) + tk.pat_att.fillna(0)) > 0)].sort_values('week').tail(6)
+                kickers.append({'id': kid, 'n': kg.player_display_name.iloc[-1], 't': team, 'o': opp, 'g': g.game_id, 'pos': 'K',
+                                'vals': [[int(r.week), int(r.kp)] for r in kg.itertuples()]})
+
     players = []
     for p in up.sort_values(['game_id', 'team', 'p'], ascending=[True, True, False]).itertuples():
         names = {k[1] for k in opening if k[0] == p.game_id}
@@ -622,7 +648,7 @@ def main():
     res = {}
     recent = set(sorted(cs.week.unique())[-3:])
     for pid, g in cs[cs.week.isin(recent)].groupby('pid'):
-        res[pid] = {int(r.week): ([int(r.td), int(r.rec), int(r.recyd), int(r.rushyd), int(r.car), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush)] if r.played else -1) for r in g.itertuples()}
+        res[pid] = {int(r.week): ([int(r.td), int(r.rec), int(r.recyd), int(r.rushyd), int(r.car), int(r.pyd), int(r.cmp), int(r.att), int(r.ptd), int(r.pint), int(r.lrec), int(r.lrush), int(r.lpass)] if r.played else -1) for r in g.itertuples()}
     done_weeks = sorted(int(w) for w in gs[gs.home_score.notna()].week.unique())
 
     out = {'built_utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'season': S, 'week': wk, 'weeks': weeks,
@@ -630,7 +656,7 @@ def main():
            'games': [{'id': g.game_id, 'home': g.home_team, 'away': g.away_team, 'homeName': TEAMS.get(g.home_team), 'awayName': TEAMS.get(g.away_team),
                       'ko': g.ko_utc.strftime('%Y-%m-%dT%H:%M:%SZ'), 'wk': int(g.week), 'hs': r1(g.home_score, 0), 'as': r1(g.away_score, 0), 'spread': r1(g.spread_line, 1), 'total': r1(g.total_line, 1) if g.total_line == g.total_line else None, 'ev': ev_by_game.get(g.game_id)}
                      for g in week_games.sort_values('ko_utc').itertuples()],
-           'players': players, 'news': news, 'da': DA, 'dl': DL, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush'],
+           'players': players, 'kickers': kickers, 'kres': kres, 'news': news, 'da': DA, 'dl': DL, 'results': res, 'res_cols': ['td', 'rec', 'recyd', 'rushyd', 'car', 'pyd', 'cmp', 'att', 'ptd', 'pint', 'lrec', 'lrush', 'lpass'],
            'markets': {k: v for k, v in MARKETS.items()}, 'pq': PQ,
            'model': {'fit_rows': int(len(hist)), 'note': 'his share of his team\'s carries, targets, red zone and goal line chances and his snaps over recent games (not his past touchdowns), scaled by how many points his team is expected to score.'}}
     os.makedirs(os.path.join(ROOT, 'data', 'nfl'), exist_ok=True)

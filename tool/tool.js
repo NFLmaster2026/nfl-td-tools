@@ -154,7 +154,7 @@
       }
       ODDS = out; OAT = new Date(); OERR = null;
     } catch (e) { OERR = e.message; }
-    compute(); render();
+    compute(); computeKickers(); render();
   }
 
   function compute() {
@@ -192,10 +192,24 @@
       }
     }
   }
-  const QBM = new Set(['Passing Yards', 'Completions', 'Passing Attempts', 'TD Passes', 'Interceptions', 'Passing + Rushing Yards']);
-  const LI = {'Receptions': [11], 'Receiving Yards': [12], 'Rushing Yards': [13], 'Rush Attempts': [3], 'Rushing + Receiving Yards': [13, 12], 'Passing Yards': [14], 'Completions': [15], 'Passing Attempts': [16], 'TD Passes': [17], 'Interceptions': [18], 'Longest Reception': [19], 'Longest Rush': [20], 'Passing + Rushing Yards': [14, 13]};
-  const RI = {'Receptions': [1], 'Receiving Yards': [2], 'Rushing Yards': [3], 'Rush Attempts': [4], 'Rushing + Receiving Yards': [3, 2], 'Passing Yards': [5], 'Completions': [6], 'Passing Attempts': [7], 'TD Passes': [8], 'Interceptions': [9], 'Longest Reception': [10], 'Longest Rush': [11], 'Passing + Rushing Yards': [5, 3]};
-  const propVal = (mk, l) => LI[mk] && l.length > 20 ? [l[0], LI[mk].reduce((s, i) => s + l[i], 0)] : null;
+  function computeKickers() {
+    for (const k of D.kickers || []) {
+      const g = D.games.find(x => x.id === k.g); const m = (g && ODDS[g.ev]) || {};
+      let nm = Object.keys(m).find(n => nn(n) === nn(k.n) && m[n]['Kicking Points']) || null;
+      if (!nm) { const c = Object.keys(m).filter(n => loose(n) === loose(k.n) && m[n]['Kicking Points']); if (c.length === 1) nm = c[0]; }
+      if (!nm) continue;
+      const b = m[nm]['Kicking Points'], key = k.g + '|' + k.id + '|Kicking Points';
+      const v = k.vals.slice(-6).map(a => a[1]), v3 = v.slice(-3);
+      const p = {id: k.id, n: k.n, t: k.t, o: k.o, g: k.g, pos: 'K', log: []};
+      const op = null;
+      PP[key] = {p, g, mk: 'Kicking Points', key, line: b.line, over: b.over, under: b.under, mean: null, step: null, fresh: false, op, mv: 0, vals: k.vals, nm, ulean: false,
+        a6: v.length ? v.reduce((s, z) => s + z, 0) / v.length : null, a3: v3.length ? v3.reduce((s, z) => s + z, 0) / v3.length : null};
+    }
+  }
+  const QBM = new Set(['Passing Yards', 'Completions', 'Passing Attempts', 'TD Passes', 'Interceptions', 'Passing + Rushing Yards', 'Longest Pass Completion', 'Kicking Points']);
+  const LI = {'Receptions': [11], 'Receiving Yards': [12], 'Rushing Yards': [13], 'Rush Attempts': [3], 'Rushing + Receiving Yards': [13, 12], 'Passing Yards': [14], 'Completions': [15], 'Passing Attempts': [16], 'TD Passes': [17], 'Interceptions': [18], 'Longest Reception': [19], 'Longest Rush': [20], 'Passing + Rushing Yards': [14, 13], 'Longest Pass Completion': [23]};
+  const RI = {'Receptions': [1], 'Receiving Yards': [2], 'Rushing Yards': [3], 'Rush Attempts': [4], 'Rushing + Receiving Yards': [3, 2], 'Passing Yards': [5], 'Completions': [6], 'Passing Attempts': [7], 'TD Passes': [8], 'Interceptions': [9], 'Longest Reception': [10], 'Longest Rush': [11], 'Passing + Rushing Yards': [5, 3], 'Longest Pass Completion': [12]};
+  const propVal = (mk, l) => LI[mk] && l.length > Math.max(...LI[mk]) ? [l[0], LI[mk].reduce((s, i) => s + l[i], 0)] : null;
   function pOver(mk, mean, line) {
     const q = D.pq[mk]; if (!q) return null;
     if (q.type === 'pois') { const lam = mean * q.scale; let c = 0, t = Math.exp(-lam); for (let k = 0; k <= Math.floor(line); k++) { c += t; t *= lam / (k + 1); } return Math.min(.99, Math.max(.01, 1 - c)); }
@@ -337,9 +351,10 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   function viewProps() {
     const all = Object.values(PP);
     const counts = {}; for (const x of all) counts[x.mk] = (counts[x.mk] || 0) + 1;
-    const mks = Object.keys(D.markets).filter(m => counts[m]);
+    const ALLM = [...Object.keys(D.markets), 'Kicking Points'];
+    const mks = ALLM.filter(m => counts[m]);
     if (!counts[ST.mk] && mks.length) ST.mk = mks.includes('Receiving Yards') ? 'Receiving Yards' : mks[0];
-    let h = `<div class=chips>${Object.keys(D.markets).map(m => `<div class="chip ${ST.mk === m ? 'on' : ''}" data-mk="${esc(m)}">${esc(m)}<span>${counts[m] || 0}</span></div>`).join('')}</div>` + filters(false, true) + `<div class=flt><label><input type=checkbox data-f=uleanOnly ${ST.uleanOnly ? 'checked' : ''}> Under leans only</label><label><input type=checkbox data-f=stepOnly ${ST.stepOnly ? 'checked' : ''}> Step-ups only</label></div>`;
+    let h = `<div class=chips>${ALLM.map(m => `<div class="chip ${ST.mk === m ? 'on' : ''}" data-mk="${esc(m)}">${esc(m)}<span>${counts[m] || 0}</span></div>`).join('')}</div>` + filters(false, true) + `<div class=flt><label><input type=checkbox data-f=uleanOnly ${ST.uleanOnly ? 'checked' : ''}> Under leans only</label><label><input type=checkbox data-f=stepOnly ${ST.stepOnly ? 'checked' : ''}> Step-ups only</label></div>`;
     let arr = all.filter(x => x.mk === ST.mk).filter(x => {
       if (ST.game !== 'ALL' && x.p.g !== ST.game) return false;
       if (ST.pos !== 'ALL' && x.p.pos !== ST.pos) return false;
@@ -407,7 +422,7 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
     const props = Object.values(PP).filter(x => x.p.g === g.id && (ST.pos === 'ALL' || x.p.pos === ST.pos));
     const PH = '<tr><th></th><th>Player</th><th>Line</th><th>Over</th><th>Under</th><th>Opened &rarr; now</th><th>Last 6 games, newest first</th><th>Save</th></tr>';
     if (props.length) h += `<div class=warnbox>Reminder: across this season's bet365 prop lines, overs lost 12% and unders lost 1%.</div>`;
-    for (const mk of Object.keys(D.markets)) {
+    for (const mk of [...Object.keys(D.markets), 'Kicking Points']) {
       const arr = props.filter(x => x.mk === mk).sort((a, b) => Math.abs(b.mv) - Math.abs(a.mv) || (b.a6 ?? 0) - (a.a6 ?? 0));
       if (!arr.length) continue;
       h += `<div class=gh>${esc(mk)} (${arr.length})</div>` + (MOBILE ? arr.map(propRow).join('') : `<table>${PH}${arr.map(propRow).join('')}</table>`);
@@ -417,6 +432,11 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   }
   function settle(b) {
     if (b.res && b.res !== 'pending') return b.res;  // settled earlier and kept
+    if (b.mk === 'Kicking Points') {
+      const kv = (D.kres || {})[b.id]; const v = kv ? kv[b.wk] : undefined;
+      if (v === undefined) return D.done_weeks && D.done_weeks.includes(b.wk) && new Date() - new Date(b.ko) > 2 * 864e5 ? 'void' : 'pending';
+      b.actual = v; b.res = v === b.line ? 'void' : (v > b.line) === (b.side === 'over') ? 'won' : 'lost'; save(); return b.res;
+    }
     const r = D.results[b.id]; const w = r ? r[b.wk] : undefined;
     let out;
     if (w === undefined) out = D.done_weeks && D.done_weeks.includes(b.wk) && r ? 'void' : 'pending';
@@ -520,5 +540,5 @@ ${extra && !props ? `<label><input type=checkbox data-f=incMissed ${ST.incMissed
   });
   const timer = setInterval(() => { if (document.getElementById('nfltd-root')) loadOdds(); }, 15 * 60000);
 
-  loadData().then(() => { compute(); render(); loadOdds(); }).catch(e => { root.innerHTML = `<div class=wrap><button class="btn x" data-act=close>Close</button><p>Couldn't load the NFL data: ${esc(e.message)}.</p><p>Check your internet connection and try again.</p></div>`; });
+  loadData().then(() => { compute(); computeKickers(); render(); loadOdds(); }).catch(e => { root.innerHTML = `<div class=wrap><button class="btn x" data-act=close>Close</button><p>Couldn't load the NFL data: ${esc(e.message)}.</p><p>Check your internet connection and try again.</p></div>`; });
 })();
