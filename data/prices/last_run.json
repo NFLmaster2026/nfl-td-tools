@@ -1,8 +1,8 @@
 {
- "run_utc": "2026-12-15T19:45:09Z",
+ "run_utc": "2026-12-15T21:28:35Z",
  "games_listed": 64,
- "games_checked": 28,
+ "games_checked": 30,
  "games_with_bet365_prices": 16,
- "prices_seen": 1352,
- "new_or_changed": 299
+ "prices_seen": 1344,
+ "new_or_changed": 122
 }
